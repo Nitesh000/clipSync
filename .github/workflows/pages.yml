@@ -1,0 +1,69 @@
+# Build and deploy the website (web/site + web/assets) to GitHub Pages at
+# https://clipsync.thecodingant.in (set by web/site/CNAME).
+#
+# One-time setup: repo → Settings → Pages → Source: "GitHub Actions", and a
+# DNS CNAME record clipsync.thecodingant.in → nitesh000.github.io.
+
+name: Deploy website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/site/**"
+      - "web/assets/**"
+      - "web/scripts/build-site.sh"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble site
+        run: sh web/scripts/build-site.sh
+
+      - name: Check internal links
+        working-directory: web/_site
+        run: |
+          python3 - <<'EOF'
+          import glob, os, re, sys
+          bad = []
+          for f in glob.glob("**/*.html", recursive=True):
+              s = open(f).read()
+              for u in re.findall(r'(?:href|src)="(/[^"#?]*)', s):
+                  p = u.lstrip("/") or "index.html"
+                  if p.endswith("/"):
+                      p += "index.html"
+                  if not (os.path.exists(p) or os.path.exists(p + "/index.html")):
+                      bad.append(f"{f}: {u}")
+          print("\n".join(bad) or "All internal links resolve")
+          sys.exit(1 if bad else 0)
+          EOF
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/_site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

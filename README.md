@@ -1,0 +1,78 @@
+<p align="center">
+  <img src="web/assets/logo.svg" width="112" alt="ClipSync">
+</p>
+
+<h1 align="center">ClipSync</h1>
+
+<p align="center">
+  Shared clipboard and fast file transfer between your Android phone and your Mac.<br>
+  Private, encrypted end to end, no account.<br>
+  <a href="https://clipsync.thecodingant.in">Website</a> ·
+  <a href="https://github.com/Nitesh000/clipsync/releases">Download</a> ·
+  <a href="https://clipsync.thecodingant.in/privacy">Privacy</a> ·
+  <a href="https://ko-fi.com/nitesh000">Support on Ko-fi ♥</a>
+</p>
+
+---
+
+- **Instant clipboard.** Copy on your Mac and it's on your phone. From the phone it's one tap: a Quick Settings tile, the notification button or Share → ClipSync.
+- **Fast files.** Any file, any size, either way, verified with SHA-256. For files over 100 MB, Fast transfer opens a direct Wi-Fi Direct link so data skips your router.
+- **Private by design.** Local network only, AES-256-GCM with a key per paired device, no servers, no analytics.
+- **For power users.** A `clipsync` CLI and drop-in extensions in any language.
+
+## Install
+
+**Mac** (macOS 13+, Apple silicon and Intel):
+
+```sh
+brew install --cask nitesh000/tap/clipsync
+```
+
+or download the DMG from [Releases](https://github.com/Nitesh000/clipsync/releases).
+
+**Android** (Android 10+): download `ClipSync-<version>.apk` from [Releases](https://github.com/Nitesh000/clipsync/releases).
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| [`mac/`](mac/) | Mac menu-bar app: Rust core + Tauri 2 shell, the `clipsync` CLI, the Homebrew cask. Start with [`mac/README.md`](mac/README.md). |
+| [`app/`](app/) | Android app: Kotlin + Jetpack Compose (Gradle project root). |
+| [`web/`](web/) | Product and brand docs, the website (`web/site/`) and shared assets (`web/assets/`). |
+| [`.github/workflows/`](.github/workflows/) | Release and deploy automation. |
+
+The wire protocol is documented in [`mac/PROTOCOL-NOTES.md`](mac/PROTOCOL-NOTES.md). Build, signing and store details are in [`web/BUILD.md`](web/BUILD.md).
+
+## Releasing
+
+| What | How | Workflow |
+|---|---|---|
+| Mac app + Homebrew | Bump `version` in `mac/src-tauri/tauri.conf.json` (and both `Cargo.toml`s), then push tag `vX.Y.Z` | [`release-mac.yml`](.github/workflows/release-mac.yml): tests, universal DMG, GitHub Release, updates `Casks/clipsync.rb` in [Nitesh000/homebrew-tap](https://github.com/Nitesh000/homebrew-tap) |
+| Android app | Bump `versionName`/`versionCode` in `app/app/build.gradle.kts`, then push tag `android-vX.Y.Z` | [`release-android.yml`](.github/workflows/release-android.yml): tests, lint, signed APK + AAB, GitHub Release, optional Play internal track |
+| Website | Push changes under `web/site/` or `web/assets/` to `main` | [`pages.yml`](.github/workflows/pages.yml): deploys to GitHub Pages |
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0                  # Mac
+git tag android-v0.1.0 && git push origin android-v0.1.0  # Android
+```
+
+### Repository secrets
+
+| Secret | Needed for |
+|---|---|
+| `TAP_GITHUB_TOKEN` | Updating the Homebrew tap (fine-grained PAT, Contents read/write on `Nitesh000/homebrew-tap`) |
+| `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | *Optional.* Developer ID signing and notarization. Without them the Mac app is ad-hoc signed. |
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Signing the Android release. Without them the APK is unsigned. |
+| `PLAY_SERVICE_ACCOUNT_JSON` | *Optional.* Uploading the AAB to Google Play's internal track |
+
+## Website
+
+```sh
+sh web/scripts/build-site.sh --serve   # http://localhost:8000
+```
+
+One-time GitHub setup: Settings → Pages → Source **GitHub Actions**, and a DNS `CNAME` record `clipsync.thecodingant.in → nitesh000.github.io`.
+
+## Support
+
+ClipSync is free, with no ads, accounts or tracking. If it saves you time, you can [support its development on Ko-fi](https://ko-fi.com/nitesh000).
