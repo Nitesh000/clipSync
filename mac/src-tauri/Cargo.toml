@@ -1,0 +1,72 @@
+[package]
+name = "clipsync"
+version = "0.1.0"
+edition = "2021"
+description = "Share clipboard and files with paired devices on the same Wi-Fi"
+default-run = "clipsync-app"
+
+[lib]
+name = "clipsync_lib"
+path = "src/lib.rs"
+
+# Not "clipsync": that's the CLI (cli/), and both land in target/<profile>/.
+[[bin]]
+name = "clipsync-app"
+path = "src/main.rs"
+required-features = ["app"]
+
+[features]
+default = ["app", "clipboard", "files"]
+# The Tauri shell (tray, windows). The core library builds and tests without it.
+app = [
+  "dep:tauri",
+  "dep:tauri-build",
+  "dep:tauri-plugin-autostart",
+  "dep:tauri-plugin-dialog",
+  "dep:qrcode",
+  "dep:mac-notification-sys",
+]
+clipboard = ["dep:objc2-app-kit"]
+files = []
+
+[build-dependencies]
+tauri-build = { version = "2", features = [], optional = true }
+
+[dependencies]
+# shell
+tauri = { version = "2", features = ["tray-icon", "image-png"], optional = true }
+tauri-plugin-autostart = { version = "2", optional = true }
+tauri-plugin-dialog = { version = "2", optional = true }
+qrcode = { version = "0.14", default-features = false, features = ["svg"], optional = true }
+mac-notification-sys = { version = "0.6", optional = true }
+
+# macOS pasteboard
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSProcessInfo"] }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSPasteboard"] }
+
+# core
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.30"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+mdns-sd = "0.22"
+if-addrs = "0.15"
+hostname = "0.4"
+ring = "0.17"
+base64 = "0.22"
+hex = "0.4"
+uuid = { version = "1", features = ["v4", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bytes = "1"
+async-trait = "0.1"
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+keyring = { version = "3", features = ["apple-native"] }
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+qrcode = { version = "0.14", default-features = false }

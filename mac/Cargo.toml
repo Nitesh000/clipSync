@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["src-tauri", "cli"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
+
+# Optimize dependencies (crypto, hashing, websocket) even in dev builds, so
+# `tauri dev` transfers aren't crypto-bound. Our own code stays debuggable.
+[profile.dev.package."*"]
+opt-level = 3

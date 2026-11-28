@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Menu-bar only: no Dock icon, even before the activation policy is set. -->
+	<key>LSUIElement</key>
+	<true/>
+	<!-- macOS 15+: without these, Bonjour and LAN traffic fail silently. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>ClipSync finds and talks to your paired phone on this Wi-Fi network to share clipboard and files.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_clipsync._tcp</string>
+	</array>
+</dict>
+</plist>
