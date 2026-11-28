@@ -8,15 +8,15 @@ Everything Android-specific, for the website and the Play Store listing. Written
 
 ## At a glance
 
-| | |
-|---|---|
-| Package | `in.thecodingant.clipsync` |
-| Requires | Android 10 or newer (API 29+). Built for Android 16 (target API 36). |
-| Fast transfer requires | Android 13 or newer with Wi-Fi Direct (practically every phone) |
-| Size | about 39 MB debug build; release size not measured yet ❓ |
-| Account | None. No sign-up, no login, no servers. |
+|                          |                                                                                                 |
+| ------------------------ | ----------------------------------------------------------------------------------------------- |
+| Package                  | `in.thecodingant.clipsync`                                                                      |
+| Requires                 | Android 10 or newer (API 29+). Built for Android 16 (target API 36).                            |
+| Fast transfer requires   | Android 13 or newer with Wi-Fi Direct (practically every phone)                                 |
+| Size                     | about 39 MB debug build; release size not measured yet ❓                                       |
+| Account                  | None. No sign-up, no login, no servers.                                                         |
 | Ads, analytics, trackers | None. The app makes no internet connections at all, only local-network ones to your paired Mac. |
-| Languages | English only for now |
+| Languages                | English only for now                                                                            |
 
 ---
 
@@ -47,7 +47,7 @@ Everything Android-specific, for the website and the Play Store listing. Written
   - a live progress bar, "45% · 720 MB of 1.6 GB · 24.1 MB/s · about 1 min left"
   - a Cancel button while running
   - when finished, "Done · average 24.1 MB/s · Saved to Downloads" with an Open button, or a plain-language reason if it failed
-  While something is transferring, a summary card with a progress bar sits at the top of the Devices screen. 🧪
+    While something is transferring, a summary card with a progress bar sits at the top of the Devices screen. 🧪
 - **"Received" notification** opens the file directly; tapping "Sent" or "Couldn't send/receive" ones opens the Transfers screen. 🧪
 - **Every file is verified.** A SHA-256 checksum is checked at the end, so a damaged file is never saved as if it were complete. 🧪
 - **Survives hiccups.** If the connection drops mid-transfer, ClipSync waits for the Mac to come back and tries again, up to 3 times within about 2 minutes each. It restarts the file; it doesn't resume from the middle yet. 🧪
@@ -86,18 +86,19 @@ Everything Android-specific, for the website and the Play Store listing. Written
 
 ## Speed
 
-| Claim | Number | Status |
-|---|---|---|
+| Claim                                                                           | Number                                 | Status                                                                                                                                                     |
+| ------------------------------------------------------------------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Phone's own encryption pipeline (read → SHA-256 → AES-256-GCM → network buffer) | ~300 MB/s sending, ~228 MB/s receiving | 🧪 Android emulator on an Apple Silicon Mac. Real phone not measured; modern phones have ARMv8 crypto instructions, so expect the same order of magnitude. |
-| AES-256-GCM alone | ~299 MB/s seal, ~424 MB/s open | 🧪 emulator |
-| SHA-256 alone | ~1.6 GB/s | 🧪 emulator |
-| Real transfer, phone ⇄ Mac through a home router, Mac on 2.4 GHz Wi-Fi | ~6 MB/s | ✅ measured by the user. Limited by the Mac's 2.4 GHz link (144 Mbit/s), not by ClipSync. |
-| Real transfer with both on 5 GHz | — | ❓ not measured |
-| Real transfer with Fast transfer | — | ❓ not measured |
+| AES-256-GCM alone                                                               | ~299 MB/s seal, ~424 MB/s open         | 🧪 emulator                                                                                                                                                |
+| SHA-256 alone                                                                   | ~1.6 GB/s                              | 🧪 emulator                                                                                                                                                |
+| Real transfer, phone ⇄ Mac through a home router, Mac on 2.4 GHz Wi-Fi          | ~6 MB/s                                | ✅ measured by the user. Limited by the Mac's 2.4 GHz link (144 Mbit/s), not by ClipSync.                                                                  |
+| Real transfer with both on 5 GHz                                                | —                                      | ❓ not measured                                                                                                                                            |
+| Real transfer with Fast transfer                                                | —                                      | ❓ not measured                                                                                                                                            |
 
 **What this means for the website:** the app itself is not the bottleneck. The Wi-Fi path is, and Fast transfer exists to remove it. Don't claim "faster than AirDrop" or a specific MB/s until it's measured on real devices.
 
 How the speed is achieved on Android (verified in code; for HOW-IT-WORKS.md):
+
 - The file is read in 1 MB blocks by one thread while another encrypts and sends, so disk, CPU and network all work at once.
 - Up to 4 MB is kept queued on the socket, enough to keep fast Wi-Fi busy without wasting memory.
 - During a transfer only, the app holds a high-performance Wi-Fi lock (disables Wi-Fi power saving) and a CPU wake lock, then releases them immediately.
@@ -121,16 +122,16 @@ ClipSync shows a permanent low-priority notification while it's connected. Andro
 
 ## Permissions, and why each is needed
 
-| Permission | Shown to user? | Why |
-|---|---|---|
-| Notifications (`POST_NOTIFICATIONS`) | Yes, Android 13+ | Transfer progress, incoming file requests, "received" notifications with an Open action. |
+| Permission                                                          | Shown to user?                                                                                                          | Why                                                                                                                                                                                           |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Notifications (`POST_NOTIFICATIONS`)                                | Yes, Android 13+                                                                                                        | Transfer progress, incoming file requests, "received" notifications with an Open action.                                                                                                      |
 | Nearby devices (`NEARBY_WIFI_DEVICES`, declared `neverForLocation`) | Yes, Android 13+, asked once at first launch (together with notifications) and only if the phone supports Fast transfer | Needed by Android to create the private Wi-Fi Direct network for Fast transfer. ClipSync never uses it to find location. If denied, everything else works and big files go over normal Wi-Fi. |
-| Internet, network state, Wi-Fi state | No (install-time) | Connect to the Mac on the local network. "Internet" is Android's name for any network socket; ClipSync never contacts internet servers. |
-| Wi-Fi multicast (`CHANGE_WIFI_MULTICAST_STATE`) | No | Receive Bonjour/mDNS announcements to find the Mac automatically. |
-| Change Wi-Fi state (`CHANGE_WIFI_STATE`) | No | Create and remove the Fast transfer Wi-Fi Direct network. |
-| Foreground service, connected device | No | Keep the encrypted connection to the paired Mac open in the background. |
-| Run at startup (`RECEIVE_BOOT_COMPLETED`) | No | Reconnect after a reboot, only if "Start on boot" is on. |
-| Prevent sleep (`WAKE_LOCK`) | No | Keep the CPU awake during a file transfer only. |
+| Internet, network state, Wi-Fi state                                | No (install-time)                                                                                                       | Connect to the Mac on the local network. "Internet" is Android's name for any network socket; ClipSync never contacts internet servers.                                                       |
+| Wi-Fi multicast (`CHANGE_WIFI_MULTICAST_STATE`)                     | No                                                                                                                      | Receive Bonjour/mDNS announcements to find the Mac automatically.                                                                                                                             |
+| Change Wi-Fi state (`CHANGE_WIFI_STATE`)                            | No                                                                                                                      | Create and remove the Fast transfer Wi-Fi Direct network.                                                                                                                                     |
+| Foreground service, connected device                                | No                                                                                                                      | Keep the encrypted connection to the paired Mac open in the background.                                                                                                                       |
+| Run at startup (`RECEIVE_BOOT_COMPLETED`)                           | No                                                                                                                      | Reconnect after a reboot, only if "Start on boot" is on.                                                                                                                                      |
+| Prevent sleep (`WAKE_LOCK`)                                         | No                                                                                                                      | Keep the CPU awake during a file transfer only.                                                                                                                                               |
 
 **Not requested:** camera (the QR scanner is Google's, not ours), location, contacts, storage/media access (received files go through MediaStore; sent files come from the share sheet), accessibility, "display over other apps", background clipboard access.
 
@@ -188,6 +189,7 @@ The app follows the system theme and the wallpaper colours (Material You), so us
 ## Play Store notes
 
 Done in the app:
+
 - Foreground service type `connectedDevice`, with a matching permission; started only when a Mac is paired.
 - Nearby devices declared `neverForLocation`; no location permission.
 - No restricted permissions (SMS, call log, all-files access, accessibility, query-all-packages).
@@ -196,6 +198,7 @@ Done in the app:
 - **Ko-fi link:** it's a plain link to an external page, and nothing in the app is unlocked by donating. Double-check Google Play's Payments policy before submitting. If review objects, set `SHOW_SUPPORT_LINK` to false in `app/build.gradle.kts` and the button disappears from the Play build.
 
 Still to do before submitting:
+
 - **Signed release build** (needs an upload keystore; Play App Signing recommended).
 - **Privacy policy page** at `https://clipsync.thecodingant.in/privacy`, linked from the listing.
 - **Data safety form:** "No data collected" and "No data shared". Data goes device-to-device on the user's own network and never reaches the developer. Encrypted in transit: yes.
