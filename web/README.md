@@ -10,7 +10,6 @@ This folder holds everything needed to build the ClipSync website later, without
 | [ANDROID.md](ANDROID.md) | The Android app (written by the Android side) |
 | [BRAND.md](BRAND.md) | Name, domain, identifiers, voice and tone, words to use and avoid, assets |
 | [BUILD.md](BUILD.md) | How to build, test, sign and release both apps, CI secrets, and Homebrew (tap and official cask) |
-| [ci/](ci/) | Draft GitHub Actions workflows (`release-mac.yml`, `release-android.yml`) |
 | [assets/](assets/) | Logo master (`logo.svg`), favicon/PWA PNG sizes, glyph, and app icons (`mac/`, `android/`) |
 
 ## Pages the website must have

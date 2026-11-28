@@ -1,11 +1,10 @@
 # Building and releasing ClipSync
 
-Everything needed to build both apps by hand or in GitHub Actions. Draft workflows are in `ci/`:
+Everything needed to build both apps by hand or in GitHub Actions. The workflows live in the repo's `.github/workflows/`:
 
-- `ci/release-mac.yml`
-- `ci/release-android.yml` (Android side)
-
-To use one, copy it into the repo's `.github/workflows/`.
+- `release-mac.yml`: tests, builds the universal DMG, publishes the GitHub Release and updates the Homebrew tap
+- `release-android.yml`: tests, lints, builds the signed APK and AAB, publishes the GitHub Release and (optionally) uploads to Play
+- `pages.yml`: builds and deploys the website to GitHub Pages
 
 ## Release flow (both apps)
 
@@ -170,7 +169,7 @@ Once it's accepted, Homebrew's autobump picks up new GitHub releases through `li
 
 ## Android
 
-Written by the Android side. Draft workflow: [`ci/release-android.yml`](ci/release-android.yml).
+Written by the Android side. Workflow: [`.github/workflows/release-android.yml`](../.github/workflows/release-android.yml).
 
 ### Prerequisites
 

@@ -1,0 +1,185 @@
+# Test, build and release ClipSync for Mac, then update the Homebrew tap.
+# See web/BUILD.md → Mac for the secrets and how each step works.
+#
+# Trigger: push a tag like v0.1.0 (it must match "version" in
+# mac/src-tauri/tauri.conf.json). Running it manually builds the DMG and
+# uploads it as a workflow artifact without publishing a release.
+#
+# Secrets (all optional except TAP_GITHUB_TOKEN for the tap job):
+#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+#   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID  → Developer ID signing + notarization
+#   TAP_GITHUB_TOKEN → fine-grained PAT, Contents read/write on Nitesh000/homebrew-tap
+
+name: Release Mac
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # create the GitHub Release
+
+concurrency:
+  group: release-mac-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    runs-on: macos-14 # Apple silicon; builds both architectures
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      sha256: ${{ steps.meta.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches app version
+        run: |
+          VERSION=$(jq -r .version mac/src-tauri/tauri.conf.json)
+          echo "App version: $VERSION"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match tauri.conf.json version $VERSION"
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mac -> target
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Test
+        working-directory: mac/src-tauri
+        run: |
+          cargo test --no-default-features --features clipboard,files
+          cargo clippy --workspace --all-targets -- -D warnings
+
+      # Without the Apple secrets the app is ad-hoc signed ("-"), which is
+      # fine for the personal tap but not for the official homebrew/cask.
+      # GitHub passes missing secrets as empty strings, and Tauri treats a
+      # set-but-empty APPLE_CERTIFICATE as "import this", so only export the
+      # variables that actually have a value.
+      - name: Build universal app + DMG
+        working-directory: mac/src-tauri
+        shell: bash
+        env:
+          S_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          S_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          S_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          S_APPLE_ID: ${{ secrets.APPLE_ID }}
+          S_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          S_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          ARGS=(--target universal-apple-darwin)
+          if [ -n "$S_APPLE_SIGNING_IDENTITY" ] && [ -n "$S_APPLE_CERTIFICATE" ]; then
+            echo "Signing with Developer ID"
+            export APPLE_CERTIFICATE="$S_APPLE_CERTIFICATE"
+            export APPLE_CERTIFICATE_PASSWORD="$S_APPLE_CERTIFICATE_PASSWORD"
+            export APPLE_SIGNING_IDENTITY="$S_APPLE_SIGNING_IDENTITY"
+            if [ -n "$S_APPLE_ID" ] && [ -n "$S_APPLE_PASSWORD" ] && [ -n "$S_APPLE_TEAM_ID" ]; then
+              echo "Notarization enabled"
+              export APPLE_ID="$S_APPLE_ID" APPLE_PASSWORD="$S_APPLE_PASSWORD" APPLE_TEAM_ID="$S_APPLE_TEAM_ID"
+            fi
+            # tauri.conf.json pins "-" (ad-hoc); override it with the real
+            # identity. jq builds the JSON so spaces/quotes in it are safe.
+            ARGS+=(--config "$(jq -cn --arg id "$S_APPLE_SIGNING_IDENTITY" '{bundle:{macOS:{signingIdentity:$id}}}')")
+          else
+            echo "::notice::No Developer ID secrets: building ad-hoc signed"
+          fi
+          # The DMG step (bundle_dmg.sh scripts Finder) is occasionally flaky;
+          # retry it. Compilation is cached, so retries are quick.
+          for attempt in 1 2 3; do
+            if cargo tauri build "${ARGS[@]}"; then exit 0; fi
+            echo "::warning::tauri build failed (attempt $attempt), retrying"
+            hdiutil info | awk '/\/Volumes\/ClipSync/ {print $1}' | xargs -I{} hdiutil detach -force {} || true
+          done
+          exit 1
+
+      - name: Collect artifacts
+        id: meta
+        run: |
+          VERSION=$(jq -r .version mac/src-tauri/tauri.conf.json)
+          DMG="mac/target/universal-apple-darwin/release/bundle/dmg/ClipSync_${VERSION}_universal.dmg"
+          test -f "$DMG"
+          SHA=$(shasum -a 256 "$DMG" | cut -d' ' -f1)
+          echo "$SHA  ClipSync_${VERSION}_universal.dmg" > "$DMG.sha256"
+          {
+            echo "version=$VERSION"
+            echo "sha256=$SHA"
+            echo "dmg=$DMG"
+          } >> "$GITHUB_OUTPUT"
+          lipo -archs "mac/target/universal-apple-darwin/release/bundle/macos/ClipSync.app/Contents/MacOS/clipsync"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clipsync-mac-${{ steps.meta.outputs.version }}
+          path: |
+            ${{ steps.meta.outputs.dmg }}
+            ${{ steps.meta.outputs.dmg }}.sha256
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ClipSync for Mac ${{ steps.meta.outputs.version }}
+          files: |
+            ${{ steps.meta.outputs.dmg }}
+            ${{ steps.meta.outputs.dmg }}.sha256
+          body: |
+            ClipSync for Mac ${{ steps.meta.outputs.version }}. Universal (Apple silicon + Intel), macOS 13 Ventura or later.
+
+            **Install with Homebrew**
+            ```sh
+            brew install --cask nitesh000/tap/clipsync
+            ```
+            Or download `ClipSync_${{ steps.meta.outputs.version }}_universal.dmg` below and drag ClipSync to Applications.
+            The `clipsync` command-line tool ships inside the app (Homebrew puts it on your PATH).
+
+            If macOS says the app can't be opened, go to System Settings → Privacy & Security and click **Open Anyway**.
+
+  tap:
+    # Updates Casks/clipsync.rb in github.com/Nitesh000/homebrew-tap.
+    needs: mac
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    env:
+      TAP_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+    steps:
+      - name: Check tap token
+        if: env.TAP_TOKEN == ''
+        run: echo "::warning::TAP_GITHUB_TOKEN is not set; skipping the Homebrew tap update"
+
+      - uses: actions/checkout@v4
+        if: env.TAP_TOKEN != ''
+
+      - uses: actions/checkout@v4
+        if: env.TAP_TOKEN != ''
+        with:
+          repository: Nitesh000/homebrew-tap
+          token: ${{ secrets.TAP_GITHUB_TOKEN }}
+          path: tap
+
+      - name: Write cask
+        if: env.TAP_TOKEN != ''
+        run: |
+          mkdir -p tap/Casks
+          sed -e 's/^  version ".*"/  version "${{ needs.mac.outputs.version }}"/' \
+              -e 's/^  sha256 ".*"/  sha256 "${{ needs.mac.outputs.sha256 }}"/' \
+              mac/packaging/homebrew/clipsync.rb > tap/Casks/clipsync.rb
+          grep -E '^  (version|sha256) ' tap/Casks/clipsync.rb
+
+      - name: Commit and push
+        if: env.TAP_TOKEN != ''
+        working-directory: tap
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/clipsync.rb
+          git commit -m "clipsync ${{ needs.mac.outputs.version }}" || exit 0
+          git push
