@@ -1,8 +1,10 @@
-# Build and deploy the website (web/site + web/assets) to GitHub Pages at
-# https://clipsync.thecodingant.in (set by web/site/CNAME).
+# Build and deploy the website (web/site + web/assets) to GitHub Pages.
+# Served at https://nitesh000.github.io/clipsync/ (the site uses relative
+# links, so it works in a subfolder). The custom domain
+# clipsync.thecodingant.in points at Netlify, which builds the same site with
+# `sh web/scripts/build-site.sh` and publishes web/_site.
 #
-# One-time setup: repo → Settings → Pages → Source: "GitHub Actions", and a
-# DNS CNAME record clipsync.thecodingant.in → nitesh000.github.io.
+# One-time setup: repo → Settings → Pages → Source: "GitHub Actions".
 
 name: Deploy website
 
@@ -12,7 +14,7 @@ on:
     paths:
       - "web/site/**"
       - "web/assets/**"
-      - "web/scripts/build-site.sh"
+      - "web/scripts/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -35,22 +37,7 @@ jobs:
         run: sh web/scripts/build-site.sh
 
       - name: Check internal links
-        working-directory: web/_site
-        run: |
-          python3 - <<'EOF'
-          import glob, os, re, sys
-          bad = []
-          for f in glob.glob("**/*.html", recursive=True):
-              s = open(f).read()
-              for u in re.findall(r'(?:href|src)="(/[^"#?]*)', s):
-                  p = u.lstrip("/") or "index.html"
-                  if p.endswith("/"):
-                      p += "index.html"
-                  if not (os.path.exists(p) or os.path.exists(p + "/index.html")):
-                      bad.append(f"{f}: {u}")
-          print("\n".join(bad) or "All internal links resolve")
-          sys.exit(1 if bad else 0)
-          EOF
+        run: python3 web/scripts/check-links.py web/_site
 
       - uses: actions/configure-pages@v5
 

@@ -49,7 +49,7 @@ The wire protocol is documented in [`mac/PROTOCOL-NOTES.md`](mac/PROTOCOL-NOTES.
 |---|---|---|
 | Mac app + Homebrew | Bump `version` in `mac/src-tauri/tauri.conf.json` (and both `Cargo.toml`s), then push tag `vX.Y.Z` | [`release-mac.yml`](.github/workflows/release-mac.yml): tests, universal DMG, GitHub Release, updates `Casks/clipsync.rb` in [Nitesh000/homebrew-tap](https://github.com/Nitesh000/homebrew-tap) |
 | Android app | Bump `versionName`/`versionCode` in `app/app/build.gradle.kts`, then push tag `android-vX.Y.Z` | [`release-android.yml`](.github/workflows/release-android.yml): tests, lint, signed APK + AAB, GitHub Release, optional Play internal track |
-| Website | Push changes under `web/site/` or `web/assets/` to `main` | [`pages.yml`](.github/workflows/pages.yml): deploys to GitHub Pages |
+| Website | Push changes under `web/site/` or `web/assets/` to `main` | Netlify rebuilds on push; [`pages.yml`](.github/workflows/pages.yml) deploys to GitHub Pages |
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0                  # Mac
@@ -71,7 +71,14 @@ git tag android-v0.1.0 && git push origin android-v0.1.0  # Android
 sh web/scripts/build-site.sh --serve   # http://localhost:8000
 ```
 
-One-time GitHub setup: Settings → Pages → Source **GitHub Actions**, and a DNS `CNAME` record `clipsync.thecodingant.in → nitesh000.github.io`.
+The site is hosted in two places, built from the same files:
+
+| Host | URL | Setup |
+|---|---|---|
+| Netlify | https://clipsync.thecodingant.in (the custom domain) | Build command `sh web/scripts/build-site.sh`, publish directory `web/_site`. Add the domain in Netlify and point DNS at it. |
+| GitHub Pages | https://nitesh000.github.io/clipsync/ | Settings → Pages → Source **GitHub Actions**. Deployed by [`pages.yml`](.github/workflows/pages.yml). |
+
+All links in the site are relative, so it works at a domain root and in a subfolder. Canonical and share (Open Graph) URLs point at the custom domain.
 
 ## Support
 

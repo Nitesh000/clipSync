@@ -5,20 +5,34 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Page not found · ClipSync</title>
   <meta name="robots" content="noindex">
-  <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/css/site.css">
+  <!-- Self-contained: hosts serve this page at any missing path, at any
+       depth, so it can't rely on relative links to the site's CSS or assets. -->
+  <style>
+    :root { color-scheme: light dark; --bg: #fbfbfd; --text: #1d1d1f; --muted: #6e6e73; --line: rgba(0,0,0,.09); --accent: #0a84ff;
+      font: 17px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0f1012; --text: #f5f5f7; --muted: #a1a1a6; --line: rgba(255,255,255,.1); } }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text); text-align: center; padding: 24px; box-sizing: border-box; }
+    svg { width: 88px; height: 88px; margin: 0 auto 24px; display: block; }
+    h1 { font-size: clamp(2rem, 5vw, 2.6rem); letter-spacing: -0.02em; margin: 0 0 10px; }
+    p { color: var(--muted); margin: 0 0 30px; font-size: 1.15rem; }
+    a { display: inline-block; padding: 11px 22px; border-radius: 999px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 560; }
+  </style>
 </head>
 <body>
-<main class="doc">
-  <div class="wrap narrow center" style="padding-top:10vh">
-    <img src="/assets/logo.svg" alt="ClipSync" width="88" height="88" style="margin:0 auto 24px">
+  <main>
+    <svg viewBox="0 0 1024 1024" role="img" aria-label="ClipSync">
+      <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#0d9488"/></linearGradient></defs>
+      <rect x="80" y="80" width="864" height="864" rx="196" fill="url(#bg)"/>
+      <rect x="292" y="250" width="440" height="560" rx="56" fill="none" stroke="#fff" stroke-width="44"/>
+      <rect x="400" y="206" width="224" height="96" rx="32" fill="#fff"/>
+      <path d="M398 520 a120 120 0 0 1 210 -64" fill="none" stroke="#fff" stroke-width="40" stroke-linecap="round"/>
+      <path d="M626 400 l-6 76 l-74 -14" fill="none" stroke="#fff" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M626 560 a120 120 0 0 1 -210 64" fill="none" stroke="#fff" stroke-width="40" stroke-linecap="round"/>
+      <path d="M398 680 l6 -76 l74 14" fill="none" stroke="#fff" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
     <h1>This page didn't sync.</h1>
-    <p class="lede" style="margin:12px auto 32px">We couldn't find what you were looking for. It may have moved.</p>
-    <div class="cta-row" style="justify-content:center">
-      <a class="btn" href="/">Go to ClipSync</a>
-      <a class="btn secondary" href="/privacy/">Privacy policy</a>
-    </div>
-  </div>
-</main>
+    <p>We couldn't find what you were looking for. It may have moved.</p>
+    <a href="https://clipsync.thecodingant.in/">Go to ClipSync</a>
+  </main>
 </body>
 </html>
