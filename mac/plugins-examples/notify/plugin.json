@@ -1,0 +1,8 @@
+{
+  "id": "notify",
+  "version": 1,
+  "title": "Phone notifications",
+  "description": "Shows your phone's notifications on the Mac (Node ≥ 22.6, TypeScript run directly).",
+  "exec": "node",
+  "args": ["--experimental-strip-types", "--no-warnings", "notify.ts"]
+}
