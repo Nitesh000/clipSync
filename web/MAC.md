@@ -47,6 +47,14 @@
   - A link to the extensions folder
 - Light and dark mode follow the system.
 
+## Share menu
+
+- Finder, and any app with a Share button, lists **ClipSync** in its Share menu. Choosing it sends the selected files to the connected phone and opens Transfers.
+- "Open With → ClipSync" does the same.
+- If the phone isn't connected yet, ClipSync waits up to 10 s for it, then explains.
+- The first time, it may need switching on in System Settings → General → Login Items & Extensions → Sharing.
+- It handles files only. Photos from the Photos app aren't supported yet.
+
 ## Notifications
 
 - "Receiving from Pixel 8" / "Sending to Pixel 8": shown for files of 20 MB or more as they start. Click either one to open Transfers with live progress (percent, bytes, speed). The window also shows transfers that started before it was opened.

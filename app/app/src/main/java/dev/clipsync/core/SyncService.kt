@@ -37,6 +37,7 @@ class SyncService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         goForeground(buildNotification(getString(R.string.status_starting)))
         app.engine.start()
         // Nothing left to sync with (last device unpaired): stop, so we cost nothing.
@@ -69,6 +70,7 @@ class SyncService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         scope.cancel()
         app.engine.stop()
         super.onDestroy()
@@ -115,6 +117,11 @@ class SyncService : Service() {
         .build()
 
     companion object {
+        /** True between onCreate and onDestroy (same process; the service never runs elsewhere). */
+        @Volatile
+        var running = false
+            private set
+
         const val ACTION_SEND_FILES = "in.thecodingant.clipsync.action.SEND_FILES"
         const val EXTRA_URIS = "uris"
 

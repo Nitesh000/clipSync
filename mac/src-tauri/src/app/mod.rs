@@ -84,6 +84,14 @@ pub fn run() {
     app.run(|app, event| match event {
         // Closing the last window must not quit a menu-bar app.
         RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+        // Files from the Share menu (our Share extension) or "Open With".
+        RunEvent::Opened { urls } => {
+            let paths: Vec<PathBuf> = urls.iter().filter_map(|u| u.to_file_path().ok()).collect();
+            if !paths.is_empty() {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move { send_shared(app, paths).await });
+            }
+        }
         RunEvent::Exit => {
             let state = app.state::<AppState>();
             tauri::async_runtime::block_on(state.core.shutdown());
@@ -144,6 +152,24 @@ async fn start_core(app: AppHandle, core: Core) {
         }
         let _ = app.emit("core", &ev);
     }
+}
+
+/// Files shared from Finder or another app. If ClipSync was just launched by
+/// the share, give the phone a moment to (re)connect before sending.
+async fn send_shared(app: AppHandle, paths: Vec<PathBuf>) {
+    tracing::info!(files = paths.len(), "files shared to ClipSync");
+    let core = app.state::<AppState>().core.clone();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while core.connected_count() == 0 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    if core.connected_count() == 0 {
+        ui::alert(&app, "No device connected", "Open ClipSync on your phone, on the same Wi-Fi as this Mac, then share the files again.");
+        return;
+    }
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || open_window(&a, "drop"));
+    send_paths(&app, paths, None).await;
 }
 
 pub async fn send_paths(app: &AppHandle, paths: Vec<PathBuf>, peer: Option<String>) {

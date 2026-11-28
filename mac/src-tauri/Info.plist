@@ -12,5 +12,22 @@
 	<array>
 		<string>_clipsync._tcp</string>
 	</array>
+	<!-- Lets the Share extension (and "Open With → ClipSync") hand any file
+	     to the app, which sends it. Rank None: never the default app. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Any file</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>None</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

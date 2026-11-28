@@ -32,7 +32,7 @@ ClipSync connects your Android phone and your Mac so they work like one device: 
 
 ### File transfer
 - **What:** send any file, any size, either way.
-  - On the Mac: drag files onto the Send Files window, use **Send File…** in the menu bar, use the Finder-style picker, or use the command line.
+  - On the Mac: **Share → ClipSync** from Finder or any app, drag files onto the Send Files window, use **Send File…** in the menu bar, or use the command line.
   - On the phone: see ANDROID.md for how sending works there.
 - **Details:**
   - Every file is checked end to end with SHA-256, so a damaged file is discarded, never saved.

@@ -61,6 +61,16 @@ cargo tauri build --target universal-apple-darwin    # Apple silicon + Intel →
 - `target/universal-apple-darwin/release/bundle/macos/ClipSync.app`
 - `target/universal-apple-darwin/release/bundle/dmg/ClipSync_<version>_universal.dmg`. This is the release artifact.
 
+**The Share extension** (Share menu → ClipSync):
+- Source is in `mac/share-extension/`: Swift, about 60 lines, Info.plist and entitlements.
+- `mac/scripts/build-share-extension.sh` compiles it with `swiftc` for arm64 + x86_64. It only needs the Command Line Tools, no Xcode project.
+- The script signs it with its sandbox entitlement. With a Developer ID, it uses `APPLE_SIGNING_IDENTITY` plus the hardened runtime.
+- Tauri copies it to `ClipSync.app/Contents/PlugIns/ClipSyncShare.appex` (`bundle.macOS.files` in `tauri.conf.json`).
+- It runs in the same `beforeBundleCommand` as the CLI build, and in CI it inherits the signing env vars from the build step.
+- Check a build with:
+  - `codesign --verify --deep --strict ClipSync.app`
+  - `pluginkit -m -i in.thecodingant.clipsync.share`
+
 **The CLI is bundled** at `ClipSync.app/Contents/MacOS/clipsync`, and the Homebrew cask links it onto `PATH`.
 - Tauri bundles every binary in the workspace but only compiles the app binary itself.
 - `mac/scripts/bundle-cli.sh` builds the CLI for the target being bundled. It runs as Tauri's `beforeBundleCommand`, set in `tauri.conf.json`. For universal builds it builds both architectures and joins them with `lipo`.

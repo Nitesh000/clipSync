@@ -5,7 +5,7 @@
   "identifier": "in.thecodingant.clipsync",
   "build": {
     "frontendDist": "../src",
-    "beforeBundleCommand": "sh scripts/bundle-cli.sh"
+    "beforeBundleCommand": "sh scripts/bundle-cli.sh && sh scripts/build-share-extension.sh"
   },
   "app": {
     "withGlobalTauri": true,
@@ -31,7 +31,10 @@
     ],
     "macOS": {
       "minimumSystemVersion": "13.0",
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "files": {
+        "PlugIns/ClipSyncShare.appex": "../target/share-extension/ClipSyncShare.appex"
+      }
     }
   }
 }

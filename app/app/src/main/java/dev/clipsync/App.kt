@@ -45,6 +45,9 @@ class App : Application() {
     /** Starts the foreground service if there's something to sync with. */
     fun ensureSyncRunning(): Boolean {
         if (!settings.syncEnabled.value || peers.peers.value.isEmpty()) return false
+        // Already up: don't restart it. A restart re-posts the ongoing notification, and when that
+        // happens as the shade closes (Send clipboard button), the shade animation stutters.
+        if (SyncService.running) return true
         SyncService.start(this)
         return true
     }

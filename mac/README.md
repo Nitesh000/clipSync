@@ -78,6 +78,7 @@ src-tauri/src/
   app/        Tauri shell: tray, windows, dialogs, notifications (Cargo feature `app`)
 src/          the windows: pair, devices, plugins & settings, drop zone (plain HTML/JS, no build step)
 cli/          `clipsync` CLI
+share-extension/  Share menu extension (Swift; built by scripts/build-share-extension.sh)
 plugins-examples/notify/   sample external plugin in TypeScript (run by Node ≥ 22.6, no build)
 ```
 
