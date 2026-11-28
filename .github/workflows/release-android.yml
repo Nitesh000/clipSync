@@ -1,0 +1,134 @@
+# Test, build, sign and release ClipSync for Android.
+# See web/BUILD.md → Android for the secrets and how each step works.
+#
+# Trigger: push a tag like android-v0.1.0 (it must match versionName in
+# app/app/build.gradle.kts). Running it manually builds and uploads the
+# APK/AAB as a workflow artifact without publishing a release.
+#
+# Secrets (all optional; without the keystore the build is unsigned):
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+#   ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD  → release signing
+#   PLAY_SERVICE_ACCOUNT_JSON                → upload the AAB to Play's internal track
+
+name: Release Android
+
+on:
+  push:
+    tags: ["android-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # create the GitHub Release
+
+concurrency:
+  group: release-android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    env:
+      # Job-level so step `if:` conditions can see whether they're set.
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      HAS_PLAY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3 # SDK + accepted licenses
+
+      - name: Install SDK packages
+        run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "platform-tools"
+
+      - uses: gradle/actions/setup-gradle@v4 # caches Gradle + dependencies
+
+      - name: Version from build.gradle.kts
+        id: meta
+        run: |
+          name=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          code=$(sed -n 's/^ *versionCode = \([0-9]*\)/\1/p' app/build.gradle.kts)
+          echo "versionName=$name versionCode=$code"
+          echo "version=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "android-v$name" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} doesn't match versionName $name"; exit 1
+          fi
+
+      - name: Test and lint
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease
+
+      - name: Set up release signing
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > release.jks
+          {
+            echo "storeFile=release.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > keystore.properties
+
+      - name: Warn about unsigned build
+        if: env.HAS_KEYSTORE != 'true'
+        run: echo "::warning::No ANDROID_KEYSTORE_BASE64 secret; the release APK will be unsigned and can't be installed"
+
+      - name: Build release APK + AAB
+        run: ./gradlew --no-daemon :app:assembleRelease :app:bundleRelease
+
+      - name: Collect artifacts
+        run: |
+          v=${{ steps.meta.outputs.version }}
+          mkdir -p ../dist
+          apk=$(find app/build/outputs/apk/release -name "app-release*.apk" | head -n1)
+          cp "$apk" "../dist/ClipSync-$v.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "../dist/ClipSync-$v.aab"
+          cp app/build/outputs/mapping/release/mapping.txt "../dist/ClipSync-$v-mapping.txt"
+          (cd ../dist && shasum -a 256 ClipSync-$v.apk ClipSync-$v.aab > SHA256SUMS.txt)
+          ls -l ../dist
+
+      - name: Remove signing material
+        if: always()
+        run: rm -f release.jks keystore.properties
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clipsync-android-${{ steps.meta.outputs.version }}
+          path: dist/
+
+      - name: GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ClipSync for Android ${{ steps.meta.outputs.version }}
+          files: dist/*
+          body: |
+            ClipSync for Android ${{ steps.meta.outputs.version }} (versionCode ${{ steps.meta.outputs.code }}). Requires Android 10 or newer.
+
+            Download `ClipSync-${{ steps.meta.outputs.version }}.apk` below to sideload it. Checksums are in `SHA256SUMS.txt`.
+
+            If you installed ClipSync from Google Play, uninstall it first: the two builds are signed differently and Android won't update one with the other.
+
+      # Pushes the AAB to Play's internal testing track. The app must already
+      # exist in Play Console (the first upload is manual).
+      - name: Upload to Google Play (internal)
+        if: github.ref_type == 'tag' && env.HAS_PLAY == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: in.thecodingant.clipsync
+          releaseFiles: dist/ClipSync-${{ steps.meta.outputs.version }}.aab
+          mappingFile: dist/ClipSync-${{ steps.meta.outputs.version }}-mapping.txt
+          track: internal
+          status: completed
