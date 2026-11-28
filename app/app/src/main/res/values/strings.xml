@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ClipSync</string>
+    <string name="share_label">ClipSync</string>
+    <string name="tile_label">Send clipboard</string>
+    <string name="tile_ready">ClipSync</string>
+    <string name="tile_not_connected">Not connected</string>
+
+    <string name="status_starting">Starting…</string>
+    <string name="status_searching">Looking for your devices…</string>
+    <string name="status_connected_to">Connected to %1$s</string>
+    <plurals name="status_connected_n">
+        <item quantity="one">Connected to %1$d device</item>
+        <item quantity="other">Connected to %1$d devices</item>
+    </plurals>
+    <string name="status_rejected">Your Mac no longer recognises this phone. Open ClipSync to pair again.</string>
+    <string name="action_send_clipboard">Send clipboard</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="not_connected">Your Mac isn\'t connected. Check it\'s awake and on the same Wi-Fi.</string>
+    <string name="not_paired">Pair ClipSync with your Mac first</string>
+    <string name="clip_plugin_off">Clipboard sync is turned off. Turn it on in ClipSync → Plugins.</string>
+    <string name="clip_sent_to">Clipboard sent to %1$s</string>
+    <string name="clip_empty">Nothing to send. Your clipboard is empty.</string>
+    <string name="clip_too_large">That\'s too much text to send at once (1 MB limit)</string>
+    <string name="clip_already_sent">Already sent to your Mac</string>
+
+    <string name="files_plugin_off">File sharing is turned off. Turn it on in ClipSync → Plugins.</string>
+    <plurals name="files_sending">
+        <item quantity="one">Sending %1$d file…</item>
+        <item quantity="other">Sending %1$d files…</item>
+    </plurals>
+    <string name="files_waiting">Waiting for %1$s to accept…</string>
+    <string name="files_reconnecting">Connection lost. Reconnecting to %1$s…</string>
+    <string name="files_sending_to">Sending to %1$s</string>
+    <string name="files_receiving_from">Receiving from %1$s</string>
+    <string name="files_sent">Sent %1$s</string>
+    <string name="files_sent_detail">To %1$s · %2$s · %3$s</string>
+    <string name="files_received">Received %1$s</string>
+    <string name="files_received_detail">From %1$s · %2$s · %3$s · Saved to Downloads</string>
+    <string name="files_send_failed">Couldn\'t send file</string>
+    <string name="files_cant_read">ClipSync couldn\'t open that file.</string>
+    <string name="files_offer_title">%1$s wants to send a file</string>
+    <string name="files_accept">Accept</string>
+    <string name="files_send_failed_named">Couldn\'t send %1$s</string>
+    <string name="files_receive_failed_named">Couldn\'t receive %1$s</string>
+    <string name="files_reason_busy">%1$s is busy with another file. Try again in a moment.</string>
+    <string name="files_reason_no_answer">%1$s didn\'t respond.</string>
+    <string name="files_reason_declined">%1$s declined it.</string>
+    <string name="files_reason_no_space">There isn\'t enough free space.</string>
+    <string name="files_reason_damaged">The file was damaged on the way. Try sending it again.</string>
+    <string name="files_reason_save_failed">The file couldn\'t be saved. Check there\'s enough free space.</string>
+    <string name="files_reason_connection">The connection to %1$s dropped. Try again once it\'s back.</string>
+    <string name="files_reason_cancelled_by">%1$s cancelled the transfer.</string>
+    <string name="files_reason_generic">Something went wrong. Try sending it again.</string>
+
+    <string name="fast_connecting_title">Connecting directly to %1$s…</string>
+    <string name="fast_connecting_text">Fast transfer: setting up a private Wi-Fi link</string>
+    <string name="fast_fallback_title">Fast transfer unavailable</string>
+    <string name="fast_fallback_text">%1$s Sending over your Wi-Fi instead.</string>
+    <string name="fast_mac_off">Fast transfer is off on %1$s. Turn it on in ClipSync on your Mac.</string>
+    <string name="fast_mac_busy">%1$s is already in a fast transfer.</string>
+    <string name="fast_mac_wifi_off">Wi-Fi is off on %1$s.</string>
+    <string name="fast_mac_join_failed">%1$s couldn\'t join your phone\'s direct Wi-Fi link.</string>
+    <string name="fast_mac_internet_busy">Fast transfer skipped: %1$s is using the internet, and switching would interrupt it.</string>
+    <string name="fast_no_answer">%1$s didn\'t respond.</string>
+    <string name="fast_no_link">%1$s joined, but the direct link didn\'t connect.</string>
+    <string name="fast_hotspot_failed">Your phone couldn\'t set up a direct Wi-Fi link right now.</string>
+
+    <string name="unpaired_title">Unpaired from %1$s</string>
+    <string name="unpaired_text">%1$s removed this phone. Pair again to reconnect.</string>
+    <string name="files_decline">Decline</string>
+</resources>

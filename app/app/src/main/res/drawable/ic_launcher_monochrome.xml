@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same artwork as the Mac app (mac/assets/icon.svg). Keep them in sync. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.082" android:scaleY="0.082" android:translateX="12.016" android:translateY="11.442">
+        <!-- clipboard -->
+        <path android:strokeColor="#FF000000" android:strokeWidth="44"
+            android:pathData="M348,250 H676 A56,56 0 0 1 732,306 V754 A56,56 0 0 1 676,810 H348 A56,56 0 0 1 292,754 V306 A56,56 0 0 1 348,250 Z" />
+        <path android:fillColor="#FF000000"
+            android:pathData="M432,206 H592 A32,32 0 0 1 624,238 V270 A32,32 0 0 1 592,302 H432 A32,32 0 0 1 400,270 V238 A32,32 0 0 1 432,206 Z" />
+        <!-- sync arrows -->
+        <path android:strokeColor="#FF000000" android:strokeWidth="40" android:strokeLineCap="round"
+            android:pathData="M398,520 a120,120 0 0 1 210,-64" />
+        <path android:strokeColor="#FF000000" android:strokeWidth="40" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M626,400 l-6,76 l-74,-14" />
+        <path android:strokeColor="#FF000000" android:strokeWidth="40" android:strokeLineCap="round"
+            android:pathData="M626,560 a120,120 0 0 1 -210,64" />
+        <path android:strokeColor="#FF000000" android:strokeWidth="40" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M398,680 l6,-76 l74,14" />
+    </group>
+</vector>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ClipSync talks to paired devices on the local network by IP address (ws://<lan-ip>), which
+  can't be expressed as a domain allow-list. Every frame is end-to-end encrypted with
+  AES-256-GCM using a per-device key, so transport-level TLS adds no confidentiality here.
+  The app makes no other network requests.
+-->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
