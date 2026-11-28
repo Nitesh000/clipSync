@@ -1,0 +1,7 @@
+# Netlify: the website lives in web/. This file is used when the site's base
+# directory in the Netlify dashboard is empty; web/netlify.toml is used when
+# it's set to `web`. Both build the same thing.
+[build]
+  base = "web"
+  command = "sh scripts/build-site.sh"
+  publish = "_site"
