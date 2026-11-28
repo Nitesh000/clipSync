@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClipSync: shared clipboard and fast file transfer between Android and Mac</title>
+  <meta name="description" content="Copy on your Mac, paste on your Android phone. Send files of any size either way at the full speed of your network. Private, encrypted end to end, no account.">
+  <link rel="canonical" href="https://clipsync.thecodingant.in/">
+  <meta name="theme-color" content="#0d9488">
+  <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+  <link rel="icon" href="/assets/logo-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="/assets/logo-16.png" sizes="16x16" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/logo-180.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="ClipSync: your Android phone and your Mac, finally on speaking terms">
+  <meta property="og:description" content="Shared clipboard and fast file transfer between Android and Mac. Private, encrypted, no account.">
+  <meta property="og:url" content="https://clipsync.thecodingant.in/">
+  <meta property="og:image" content="https://clipsync.thecodingant.in/assets/android/feature-graphic-1024x500.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="/css/site.css">
+  <script src="/js/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<!-- Icon sprite -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-clip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2.5"/><rect x="9" y="2.5" width="6" height="3.5" rx="1.2" fill="currentColor"/><path d="M9 11h6M9 15h4"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6M9.5 14.5 12 12l2.5 2.5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h14l-4-4M20 16H6l4 4"/></symbol>
+    <symbol id="i-qr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="6" height="6" rx="1"/><rect x="14.5" y="3.5" width="6" height="6" rx="1"/><rect x="3.5" y="14.5" width="6" height="6" rx="1"/><path d="M14.5 14.5h2v2M20.5 14.5v0M18.5 18.5h2v2M14.5 20.5h0"/></symbol>
+    <symbol id="i-battery" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="7" width="17" height="10" rx="2.5"/><path d="M22 11v2M6 10.5v3M9.5 10.5v3"/></symbol>
+    <symbol id="i-term" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 10 3 2.5L7 15M12.5 15h4"/></symbol>
+    <symbol id="i-puzzle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4a2 2 0 1 1 4 0v1h4a1 1 0 0 1 1 1v4h-1a2 2 0 1 0 0 4h1v4a1 1 0 0 1-1 1h-4v-1a2 2 0 1 0-4 0v1H6a1 1 0 0 1-1-1v-4h1a2 2 0 1 0 0-4H5V6a1 1 0 0 1 1-1h4z"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.8a15 15 0 0 1 20 0M5.2 12.4a10 10 0 0 1 13.6 0M8.5 15.9a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0"/></symbol>
+    <symbol id="i-devices" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="14" height="10" rx="1.5"/><path d="M6 18.5h7"/><rect x="16.5" y="9" width="5" height="10.5" rx="1.2"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.01"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.3 3 4.5 6.7 4.5c2.1 0 3.6 1.1 5.3 3 1.7-1.9 3.2-3 5.3-3 3.7 0 5.8 3.8 4.3 7.3C19.5 16.4 12 21 12 21z"/></symbol>
+    <symbol id="i-apple" viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.8 1.3 10.3.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.8-1-2.7-4.2zM13.9 5c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></symbol>
+    <symbol id="i-android" viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 9.4 19.3 6.3a.4.4 0 0 0-.7-.4l-1.8 3.1A11 11 0 0 0 12 8a11 11 0 0 0-4.8 1L5.4 5.9a.4.4 0 1 0-.7.4l1.8 3.1A9.5 9.5 0 0 0 1.5 17h21a9.5 9.5 0 0 0-5-7.6zM7 14.3a1 1 0 1 1 0-2 1 1 0 0 1 0 2zm10 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/></symbol>
+  </defs>
+</svg>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/assets/logo.svg" alt="" width="30" height="30">ClipSync</a>
+    <nav class="nav" aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#speed">Speed</a>
+      <a href="#privacy">Privacy</a>
+      <a href="/how-it-works/">How it works</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <a class="btn small nav-cta" href="#download">Download</a>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- ================= HERO ================= -->
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <img class="hero-icon" src="/assets/logo.svg" alt="ClipSync app icon" width="76" height="76">
+      <div class="eyebrow">For Android and Mac</div>
+      <h1>Your Android phone and your Mac, <span class="grad">finally on speaking terms.</span></h1>
+      <p class="lede">Copy on one, paste on the other. Send files of any size either way at the full speed of your network. Private, encrypted end to end, and no account.</p>
+      <div class="cta-row">
+        <a class="btn" href="https://github.com/Nitesh000/clipsync/releases" data-release="mac"><svg><use href="#i-apple"/></svg>Download for Mac</a>
+        <a class="btn secondary" href="https://github.com/Nitesh000/clipsync/releases" data-release="android"><svg><use href="#i-android"/></svg>Get it for Android</a>
+      </div>
+      <div class="cmd"><code>brew install --cask nitesh000/tap/clipsync</code><button class="copy" type="button" data-copy="brew install --cask nitesh000/tap/clipsync">Copy</button></div>
+      <ul class="ticks">
+        <li><svg><use href="#i-check"/></svg>Free, no ads</li>
+        <li><svg><use href="#i-check"/></svg>No account</li>
+        <li><svg><use href="#i-check"/></svg>Local network only</li>
+        <li><svg><use href="#i-check"/></svg>Encrypted end to end</li>
+      </ul>
+    </div>
+
+    <div class="stage" aria-hidden="true">
+      <div class="menu">
+        <div class="menubar"><span>Fri 9:41</span><svg class="tray"><use href="#i-clip"/></svg></div>
+        <div class="item status"><span class="dot"></span>Connected to Pixel 8</div>
+        <hr>
+        <div class="item hl"><span>Send File…</span></div>
+        <div class="item"><span>Send Clipboard</span></div>
+        <div class="item"><span>Transfers…</span></div>
+        <div class="item"><span>Show Last Received File</span></div>
+        <hr>
+        <div class="item"><span>Pair New Device…</span></div>
+        <div class="item"><span>Devices…</span></div>
+        <div class="item"><span>Settings…</span><kbd>⌘,</kbd></div>
+        <hr>
+        <div class="item"><span>Support on Ko-fi ♥</span></div>
+        <div class="item"><span>Open at Login</span><span>✓</span></div>
+        <div class="item"><span>Quit ClipSync</span><kbd>⌘Q</kbd></div>
+      </div>
+
+      <div class="phone">
+        <div class="screen">
+          <span class="clock">9:41</span><span class="cam"></span>
+          <div class="notif">
+            <div class="head"><img src="/assets/logo.svg" alt="">ClipSync · now</div>
+            <b>Receiving from MacBook</b>
+            holiday-4k.mov · 45%
+            <div class="bar"><span></span></div>
+            <div class="actions"><span>CANCEL</span></div>
+          </div>
+          <div class="notif">
+            <div class="head"><img src="/assets/logo.svg" alt="">ClipSync</div>
+            <b>Syncing with MacBook</b>
+            <div class="actions"><span>SEND CLIPBOARD</span></div>
+          </div>
+          <div class="tile"><svg><use href="#i-clip"/></svg>Send clipboard</div>
+          <div class="toast">Clipboard sent to MacBook</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= PILLARS ================= -->
+<section class="alt" id="features">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">Why ClipSync</div>
+      <h2>Apple users get AirDrop. Now Android users with a Mac do too.</h2>
+      <p>No emailing files to yourself, no cloud drives, no cables. ClipSync is a polished, native-feeling bridge for people who use an Android phone with a Mac every day.</p>
+    </div>
+    <div class="pillars">
+      <div class="card">
+        <div class="icon"><svg><use href="#i-clip"/></svg></div>
+        <h3>Instant clipboard</h3>
+        <p>Copy on one, paste on the other. Mac to phone is automatic; phone to Mac is one tap from anywhere.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg><use href="#i-bolt"/></svg></div>
+        <h3>Fast files</h3>
+        <p>Any file, any size, either way, at the full speed of your network. For big files, a direct link takes your router out of the path.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg><use href="#i-lock"/></svg></div>
+        <h3>Private by design</h3>
+        <p>Local network only, encrypted end to end, and no cloud. No accounts, no analytics, no ads.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= FEATURES ================= -->
+<section>
+  <div class="wrap">
+
+    <!-- Clipboard -->
+    <div class="feature">
+      <div>
+        <div class="eyebrow">Shared clipboard</div>
+        <h3>Copy here. Paste there.</h3>
+        <p>Copy on your Mac and it's on your phone instantly, with no button to press. Going the other way takes one tap, because Android doesn't let any app read the clipboard in the background.</p>
+        <ul class="checks">
+          <li><span><b>Mac → phone, automatically.</b> Copy, then paste on the phone.</span></li>
+          <li><span><b>Phone → Mac in one tap:</b> the Quick Settings tile, the notification button, Share → ClipSync, or the Send clipboard button in the app.</span></li>
+          <li><span><b>Passwords stay put.</b> Copies that password managers mark as concealed or sensitive are never sent.</span></li>
+          <li><span><b>No echo.</b> A copy that just arrived is never bounced back.</span></li>
+          <li><span>Text up to 1 MB, to every paired device at once.</span></li>
+        </ul>
+      </div>
+      <div class="panel" aria-hidden="true">
+        <h4>Clipboard</h4>
+        <div class="clip-demo">
+          <div class="clip-box"><div class="label">Mac · ⌘C</div><div class="text">Meet at Blue Tokai, 6:30. Table under "Asha".</div></div>
+          <div class="clip-arrow"><svg><use href="#i-swap"/></svg></div>
+          <div class="clip-box"><div class="label">Phone · Paste</div><div class="text">Meet at Blue Tokai, 6:30. Table under "Asha".</div></div>
+        </div>
+        <p class="muted small" style="margin:14px 0 0">The Mac only watches the clipboard while a phone is connected, so it costs nothing the rest of the time.</p>
+      </div>
+    </div>
+
+    <!-- Files -->
+    <div class="feature flip">
+      <div>
+        <div class="eyebrow">File transfer</div>
+        <h3>Any file. Any size. Either way.</h3>
+        <p>Screenshots, photos, multi-GB videos, APKs, PDFs. Drag them onto the Mac's Send Files window, or Share → ClipSync on your phone.</p>
+        <ul class="checks">
+          <li><span><b>Checked end to end.</b> Every file is verified with SHA-256. A damaged file is discarded, never saved.</span></li>
+          <li><span><b>Never overwrites.</b> A duplicate becomes "name (1).ext".</span></li>
+          <li><span><b>Lands where you expect:</b> Downloads on both devices (or a folder you choose on the Mac), with a notification that opens the file.</span></li>
+          <li><span><b>Queues and cancels.</b> Send several at once; cancel from either side.</span></li>
+          <li><span><b>Survives hiccups.</b> If the connection drops, the partial file is cleaned up and the phone sends it again when it reconnects.</span></li>
+          <li><span>Accept automatically (the default), or confirm each file.</span></li>
+        </ul>
+      </div>
+      <div class="panel" aria-hidden="true">
+        <h4>Transfers</h4>
+        <div class="row">
+          <span class="dir"><svg><use href="#i-down"/></svg></span>
+          <div class="grow">
+            <div class="name">holiday-4k.mov</div>
+            <div class="bar"><span></span></div>
+            <div class="meta">From Pixel 8 · 720 MB of 1.6 GB</div>
+          </div>
+          <span class="pill-btn">Cancel</span>
+        </div>
+        <div class="row">
+          <span class="dir"><svg><use href="#i-up"/></svg></span>
+          <div class="grow">
+            <div class="name">app-release.apk</div>
+            <div class="meta">To Pixel 8 · Done</div>
+          </div>
+          <span class="pill-btn">Show in Finder</span>
+        </div>
+        <div class="row">
+          <span class="dir"><svg><use href="#i-down"/></svg></span>
+          <div class="grow">
+            <div class="name">Screenshot 2026-11-28.png</div>
+            <div class="meta">From Pixel 8 · Saved to Downloads</div>
+          </div>
+          <span class="pill-btn">Open</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live status -->
+    <div class="feature">
+      <div>
+        <div class="eyebrow">Live transfer status</div>
+        <h3>Always know how far along it is.</h3>
+        <p>Click or tap any transfer notification to see exactly where it's at.</p>
+        <ul class="checks">
+          <li><span><b>On the Mac,</b> the Transfers window shows direction, a progress bar, percent, bytes done, live speed and Cancel, including transfers that started before you opened it.</span></li>
+          <li><span><b>On the phone,</b> the Transfers screen shows "45% · 720 MB of 1.6 GB · speed · time left". Finished ones show the average speed and where the file was saved.</span></li>
+          <li><span>The ongoing notification carries a live progress bar and a Cancel button that works instantly.</span></li>
+        </ul>
+      </div>
+      <div class="panel" aria-hidden="true">
+        <h4>Notifications</h4>
+        <div class="row"><span class="dir"><svg><use href="#i-down"/></svg></span><div class="grow"><div class="name">Receiving from Pixel 8</div><div class="meta">Click to see progress</div></div></div>
+        <div class="row"><span class="dir"><svg><use href="#i-check"/></svg></span><div class="grow"><div class="name">Received from Pixel 8</div><div class="meta">holiday-4k.mov · Click to show in Finder</div></div></div>
+        <div class="row"><span class="dir"><svg><use href="#i-bolt"/></svg></span><div class="grow"><div class="name">Fast transfer on</div><div class="meta">Connected directly to Pixel 8. This Mac's internet is paused until the transfer finishes.</div></div></div>
+        <div class="row"><span class="dir"><svg><use href="#i-info"/></svg></span><div class="grow"><div class="name">File not sent</div><div class="meta">Pixel 8 is receiving another file. Try again in a moment.</div></div></div>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<!-- ================= PAIRING ================= -->
+<section class="alt" id="pairing">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">Pairing in seconds</div>
+      <h2>Scan once. Connected for good.</h2>
+      <p>No accounts and no sign-in. After pairing, your devices find and reconnect to each other on their own whenever they're on the same Wi-Fi.</p>
+    </div>
+    <div class="steps">
+      <div class="card step">
+        <h3>Show the code</h3>
+        <p>On the Mac, choose <b>Pair New Device…</b> in the menu bar. A QR code appears. It works once and expires after 2 minutes.</p>
+      </div>
+      <div class="card step">
+        <h3>Scan it</h3>
+        <p>Scan it from ClipSync on your phone. It uses Google's built-in scanner, so ClipSync never gets camera access.</p>
+      </div>
+      <div class="card step">
+        <h3>Allow on the Mac</h3>
+        <p>Confirm "Pair with “Pixel 8”?" on the Mac. That's it. A unique encryption key for the pair is created and stored.</p>
+      </div>
+    </div>
+    <p class="footnote">Router blocks device discovery? Connect by IP address instead, using the address shown in Devices.</p>
+  </div>
+</section>
+
+<!-- ================= SPEED ================= -->
+<section id="speed">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">Speed</div>
+      <h2>The app is never the bottleneck.</h2>
+      <p>As fast as your Wi-Fi allows. And for big files, ClipSync goes around your router entirely.</p>
+    </div>
+
+    <div class="center">
+      <div class="big-number">1.0–1.2 GB/s</div>
+      <p class="muted" style="margin-top:10px">ClipSync's transfer engine on a Mac, encryption included. Far beyond any Wi-Fi link.</p>
+    </div>
+
+    <div class="stats">
+      <div class="card stat"><div class="num">AES-GCM</div><div class="lbl">Hardware-accelerated encryption, about 2.6 GB/s on a Mac</div></div>
+      <div class="card stat"><div class="num">3 stages</div><div class="lbl">Read and checksum, encrypt, send: all running at once</div></div>
+      <div class="card stat"><div class="num">Flat memory</div><div class="lbl">Backpressure keeps memory steady, even for multi-GB files</div></div>
+    </div>
+
+    <div class="hops">
+      <div class="card">
+        <h3>Through your router</h3>
+        <svg viewBox="0 0 400 120" role="img" aria-label="Phone to router to Mac: two trips over the air">
+          <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="20" y="36" width="34" height="58" rx="7"/><path d="M33 86h8"/>
+            <path d="M178 82h44v14h-44z"/><path d="M188 82 182 60M212 82l6-22"/>
+            <rect x="332" y="44" width="54" height="36" rx="4"/><path d="M326 88h66"/>
+          </g>
+          <g fill="none" stroke="#ff9f0a" stroke-width="2.5" stroke-dasharray="5 6" stroke-linecap="round">
+            <path d="M62 60 Q118 20 172 66"/><path d="M228 66 Q282 20 326 58"/>
+          </g>
+          <g fill="#ff9f0a" font-size="13" font-family="-apple-system,system-ui,sans-serif" font-weight="600" text-anchor="middle">
+            <text x="117" y="22">trip 1</text><text x="278" y="22">trip 2</text>
+          </g>
+          <g fill="currentColor" font-size="12" font-family="-apple-system,system-ui,sans-serif" text-anchor="middle" opacity=".65">
+            <text x="37" y="114">Phone</text><text x="200" y="114">Router</text><text x="359" y="114">Mac</text>
+          </g>
+        </svg>
+        <p class="muted">Every byte crosses the air twice. On many home networks, especially 2.4 GHz ones, that caps phone-to-Mac transfers at a few MB/s.</p>
+      </div>
+      <div class="card">
+        <h3>Fast transfer: direct</h3>
+        <svg viewBox="0 0 400 120" role="img" aria-label="Phone directly to Mac: one trip over the air">
+          <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="20" y="36" width="34" height="58" rx="7"/><path d="M33 86h8"/>
+            <rect x="332" y="44" width="54" height="36" rx="4"/><path d="M326 88h66"/>
+          </g>
+          <path d="M66 64 Q196 10 322 62" fill="none" stroke="#30d158" stroke-width="3" stroke-dasharray="6 6" stroke-linecap="round"/>
+          <text x="196" y="26" fill="#30d158" font-size="13" font-family="-apple-system,system-ui,sans-serif" font-weight="600" text-anchor="middle">one trip</text>
+          <g fill="currentColor" font-size="12" font-family="-apple-system,system-ui,sans-serif" text-anchor="middle" opacity=".65">
+            <text x="37" y="114">Phone</text><text x="359" y="114">Mac</text>
+          </g>
+        </svg>
+        <p class="muted">For files over 100 MB, the phone opens a temporary private Wi-Fi Direct network (5 GHz when it can) and the Mac joins it. The same idea AirDrop uses, built from what Android and macOS allow.</p>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top:20px">
+      <div class="card tight">
+        <h3>Automatic, and it cleans up after itself</h3>
+        <ul class="checks small">
+          <li><span>On by default, with an off switch under Settings → Files.</span></li>
+          <li><span>Notifications tell you when it starts and ends.</span></li>
+          <li><span>The Mac returns to your usual Wi-Fi on its own afterwards, or if anything goes wrong.</span></li>
+          <li><span>Credentials are random for every session and only travel over the encrypted link.</span></li>
+          <li><span>If a direct link can't start, the transfer simply continues over your normal Wi-Fi and tells you why.</span></li>
+        </ul>
+      </div>
+      <div class="callout">
+        <svg><use href="#i-info"/></svg>
+        <div><b>The honest trade-off.</b> A Mac has one Wi-Fi radio, so your Mac's internet pauses while a Fast transfer runs, then comes back by itself. Fast transfer needs Android 13 or newer with Wi-Fi Direct, which is practically every recent phone.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= PRIVACY ================= -->
+<section class="alt" id="privacy">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">Privacy and security</div>
+      <h2>Your clipboard is nobody else's business.</h2>
+      <p>No servers, no accounts and no analytics. Your data goes from your phone to your Mac over your own network, and nowhere else.</p>
+    </div>
+    <div class="grid-3">
+      <div class="card tight"><div class="icon"><svg><use href="#i-wifi"/></svg></div><h3>Local only</h3><p>Traffic never leaves your network. The apps have no code that contacts internet servers.</p></div>
+      <div class="card tight"><div class="icon"><svg><use href="#i-lock"/></svg></div><h3>Encrypted end to end</h3><p>Every message and every file chunk is encrypted with AES-256-GCM, using a key that only your two devices have.</p></div>
+      <div class="card tight"><div class="icon"><svg><use href="#i-qr"/></svg></div><h3>Keys made at pairing</h3><p>Created during the one-time QR scan, confirmed on the Mac, and kept in the macOS Keychain and Android Keystore.</p></div>
+      <div class="card tight"><div class="icon"><svg><use href="#i-shield"/></svg></div><h3>Tamper- and replay-proof</h3><p>Altered messages fail authentication. Replayed or stale ones are dropped. Unknown devices are refused.</p></div>
+      <div class="card tight"><div class="icon"><svg><use href="#i-clip"/></svg></div><h3>Passwords skipped</h3><p>Copies marked concealed or sensitive by password managers are never sent.</p></div>
+      <div class="card tight"><div class="icon"><svg><use href="#i-devices"/></svg></div><h3>Minimal permissions</h3><p>No camera, location, contacts or storage access on Android. Keys are excluded from cloud backup.</p></div>
+    </div>
+    <p class="center" style="margin-top:32px"><a href="/how-it-works/">How the encryption works →</a> &nbsp;·&nbsp; <a href="/privacy/">Privacy policy →</a></p>
+  </div>
+</section>
+
+<!-- ================= BATTERY ================= -->
+<section id="battery">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">Battery and resources</div>
+      <h2>Leave it on all day.</h2>
+      <p>ClipSync does nothing when there's nothing to do. No polling, no busy loops, just one tiny keep-alive ping a minute.</p>
+    </div>
+    <div class="stats">
+      <div class="card stat"><div class="num">0</div><div class="lbl">idle wakeups on the Mac's core while nothing is happening</div></div>
+      <div class="card stat"><div class="num">~18 MB</div><div class="lbl">memory on the Mac</div></div>
+      <div class="card stat"><div class="num">~9 MB</div><div class="lbl">Mac app download</div></div>
+    </div>
+    <div class="grid-2" style="margin-top:20px">
+      <div class="card tight">
+        <h3>On the Mac</h3>
+        <ul class="checks small">
+          <li><span>The clipboard is only watched while a phone is connected.</span></li>
+          <li><span>macOS App Nap is allowed while idle.</span></li>
+          <li><span>A keep-awake assertion is held only during transfers, so they run at full speed and the Mac doesn't sleep mid-transfer.</span></li>
+        </ul>
+      </div>
+      <div class="card tight">
+        <h3>On the phone</h3>
+        <ul class="checks small">
+          <li><span>Discovery runs in short bursts that back off to every 15 minutes while the app is closed.</span></li>
+          <li><span>Reconnect attempts back off, and restart instantly when Wi-Fi changes or the screen turns on.</span></li>
+          <li><span>Wake and Wi-Fi locks are held only during transfers, then released immediately.</span></li>
+        </ul>
+      </div>
+    </div>
+    <p class="footnote">Mac figures measured on Apple silicon. We'll publish phone battery use once it's been measured over a full day on real devices.</p>
+  </div>
+</section>
+
+<!-- ================= PLATFORMS ================= -->
+<section class="alt" id="apps">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">Two native apps</div>
+      <h2>Feels at home on both.</h2>
+      <p>A menu-bar app on the Mac. A Material You app on Android. Both follow your system's light and dark mode.</p>
+    </div>
+    <div class="grid-2">
+      <div class="card platform">
+        <header><img src="/assets/mac/icon.png" alt="" width="52" height="52"><div><h3>ClipSync for Mac</h3><span class="muted small">macOS 13 Ventura or later · Apple silicon and Intel</span></div></header>
+        <ul>
+          <li><b>Lives in the menu bar,</b> with no Dock icon. Open at login if you like.</li>
+          <li><b>One click</b> for Send File…, Send Clipboard, Transfers…, Show Last Received File, Pair New Device…, Devices… and Settings….</li>
+          <li><b>Send Files window:</b> drop files, pick "All connected devices" or one, and watch live progress and speed.</li>
+          <li><b>Devices:</b> rename this Mac and each phone, see which are connected and which features each uses, unpair with a confirm step.</li>
+          <li><b>Native touches:</b> system notifications, Show in Finder, macOS dialogs, dark mode.</li>
+          <li><b>Friendly messages,</b> never error codes. A warning appears in the menu if macOS blocks clipboard access, with the fix.</li>
+        </ul>
+        <h4>Permissions macOS may ask for</h4>
+        <ul>
+          <li><b>Local Network:</b> to find your phone and accept its connection.</li>
+          <li><b>Incoming connections:</b> if your firewall is on.</li>
+          <li><b>Notifications:</b> for transfer and pairing notices.</li>
+          <li><b>Paste from Other Apps:</b> to read the clipboard you want synced.</li>
+        </ul>
+      </div>
+      <div class="card platform">
+        <header><img src="/assets/android/adaptive-preview-512.png" alt="" width="52" height="52"><div><h3>ClipSync for Android</h3><span class="muted small">Android 10 or newer · Fast transfer on Android 13+</span></div></header>
+        <ul>
+          <li><b>Share sheet:</b> send photos, videos, PDFs, APKs or selected text with Share → ClipSync, one file or many.</li>
+          <li><b>Quick Settings tile</b> and a notification button to send the clipboard from anywhere.</li>
+          <li><b>Received files go to Downloads,</b> so they show up in Files, Gallery and other apps. The notification opens them in one tap.</li>
+          <li><b>Transfers screen</b> with progress, speed and time left; a summary card on the Devices screen while anything is moving.</li>
+          <li><b>One switch</b> at the top of Devices pauses everything: no service, no connection, no notification until you turn it back on.</li>
+          <li><b>Material You:</b> follows your wallpaper colours and themed icons.</li>
+        </ul>
+        <h4>Permissions it asks for</h4>
+        <ul>
+          <li><b>Notifications:</b> transfer progress and incoming file requests.</li>
+          <li><b>Nearby devices:</b> only to create the Fast transfer network. Never used for location. If you say no, everything else still works.</li>
+          <li><b>Not requested:</b> camera, location, contacts, storage, accessibility, background clipboard access.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top:20px">
+      <div class="card tight">
+        <h3>Why phone → Mac needs one tap</h3>
+        <p class="muted small">Since Android 10, apps can't read the clipboard unless they're on screen. That protects you from apps that spy on your clipboard, and it applies to every app. The Mac → phone direction has no such limit, so it's fully automatic.</p>
+      </div>
+      <div class="card tight">
+        <h3>Why there's always a notification</h3>
+        <p class="muted small">Android requires a visible notification for any app that stays connected in the background. ClipSync's is silent and low-priority, and you can minimise it in Android's notification settings.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= POWER USERS ================= -->
+<section id="power">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">For power users</div>
+      <h2>Depth when you want it. Invisible when you don't.</h2>
+      <p>A command-line tool and an extension API, for scripts, Shortcuts, build pipelines and new features.</p>
+    </div>
+    <div class="feature" style="padding-top:0">
+      <div>
+        <h3 style="font-size:1.35rem"><code>clipsync</code> on the command line</h3>
+        <p>It ships inside the Mac app, and Homebrew puts it on your PATH. It talks to the running app over a private local socket.</p>
+        <ul class="checks">
+          <li><span>Send a fresh build to your test phone at the end of a build script.</span></li>
+          <li><span>Pipe text straight onto your phone's clipboard.</span></li>
+          <li><span>Pair from the terminal with a QR code drawn right there.</span></li>
+        </ul>
+      </div>
+      <div class="term" aria-label="Example clipsync commands">
+        <div class="term-bar"><i></i><i></i><i></i></div>
+<span class="p">$</span> clipsync send ./build.apk --to pixel
+<span class="p">$</span> echo "hi from the terminal" | clipsync clip
+<span class="p">$</span> clipsync status
+<span class="p">$</span> clipsync devices
+<span class="p">$</span> clipsync pair <span class="c"># QR code in the terminal</span>
+<span class="p">$</span> clipsync plugins disable clipboard
+      </div>
+    </div>
+    <div class="grid-3">
+      <div class="card tight"><div class="icon"><svg><use href="#i-puzzle"/></svg></div><h3>Drop-in extensions</h3><p class="muted small">Put a folder in the extensions folder and a new feature appears in Settings. No rebuild, no restart.</p></div>
+      <div class="card tight"><div class="icon"><svg><use href="#i-term"/></svg></div><h3>Any language</h3><p class="muted small">Extensions speak JSON over stdin/stdout. There's a TypeScript sample, and a sample that shows phone notifications on the Mac.</p></div>
+      <div class="card tight"><div class="icon"><svg><use href="#i-power"/></svg></div><h3>Every feature switchable</h3><p class="muted small">Clipboard, Files and Fast transfer can each be turned off on either side. Off means its background work stops entirely. A crashed extension restarts by itself and never takes the app down.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= DOWNLOAD ================= -->
+<section class="alt" id="download">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">Download</div>
+      <h2>Free. Private. Yours in a minute.</h2>
+      <p>Install it on both devices, connect them to the same Wi-Fi, and scan the code.</p>
+    </div>
+    <div class="download">
+      <div class="card">
+        <h3>ClipSync for Mac</h3>
+        <span class="ver" data-release-version="mac">macOS 13 Ventura or later · Universal</span>
+        <p class="muted" style="margin:0">Install with Homebrew. It adds the app and the <code>clipsync</code> command:</p>
+        <div class="cmd"><code>brew install --cask nitesh000/tap/clipsync</code><button class="copy" type="button" data-copy="brew install --cask nitesh000/tap/clipsync">Copy</button></div>
+        <div class="cta-row"><a class="btn" href="https://github.com/Nitesh000/clipsync/releases" data-release="mac"><svg><use href="#i-apple"/></svg>Download the DMG</a></div>
+        <p class="muted small" style="margin:0">If macOS says the app can't be opened, go to System Settings → Privacy &amp; Security and click <b>Open Anyway</b>.</p>
+      </div>
+      <div class="card">
+        <h3>ClipSync for Android</h3>
+        <span class="ver" data-release-version="android">Android 10 or newer</span>
+        <p class="muted" style="margin:0">Download the APK from GitHub Releases and open it on your phone to install.</p>
+        <div class="cta-row"><a class="btn" href="https://github.com/Nitesh000/clipsync/releases" data-release="android"><svg><use href="#i-android"/></svg>Download the APK</a></div>
+        <p class="muted small" style="margin:0">Each release lists SHA-256 checksums. On phones with aggressive battery savers (some Samsung, Xiaomi, OnePlus, Huawei), set ClipSync's battery use to "Unrestricted". The app links you to the right setting.</p>
+      </div>
+    </div>
+    <p class="footnote">Both devices need to be on the same Wi-Fi network. Fast transfer creates its own direct link for big files.</p>
+  </div>
+</section>
+
+<!-- ================= FAQ ================= -->
+<section id="faq">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">FAQ</div>
+      <h2>Questions, answered.</h2>
+    </div>
+    <div class="faq">
+      <details><summary>Is it free?</summary><p>Yes. Free and private, with no ads, accounts or tracking. If ClipSync saves you time, you can <a href="https://ko-fi.com/nitesh000">support its development on Ko-fi</a>.</p></details>
+      <details><summary>Do I need an account?</summary><p>No. Your devices pair directly with a QR code.</p></details>
+      <details><summary>Does my data go through the cloud?</summary><p>No. Everything stays on your local network, encrypted end to end.</p></details>
+      <details><summary>Is it secure?</summary><p>Every message is encrypted with AES-256-GCM using a key only your two devices have, created when you paired them. Tampered or replayed messages are rejected, and unknown devices are refused. <a href="/how-it-works/">Read how it works</a>.</p></details>
+      <details><summary>Why does my Mac's internet pause during big transfers?</summary><p>Fast transfer joins a private Wi-Fi Direct network from your phone for a direct link. A Mac has one Wi-Fi radio, so it can't stay on your home network at the same time. It goes back automatically when the transfer finishes. You can turn this off under Settings → Files.</p></details>
+      <details><summary>Is there a file size limit?</summary><p>No practical limit. Multi-GB videos are fine.</p></details>
+      <details><summary>Why do I have to tap to send my phone's clipboard?</summary><p>Since Android 10, no app can read the clipboard in the background. It's a privacy protection that applies to every app. Use the Quick Settings tile, the notification button or the share sheet. Mac → phone is fully automatic.</p></details>
+      <details><summary>Can it send folders?</summary><p>Not yet. Send the files, or zip the folder first.</p></details>
+      <details><summary>Does it sync images on the clipboard?</summary><p>Not yet. Text only, up to 1 MB.</p></details>
+      <details><summary>Does it drain my battery?</summary><p>It's designed not to. The Mac idles with no wakeups, and the phone sends only a tiny keep-alive once a minute, with discovery rationed while the app is closed.</p></details>
+      <details><summary>My phone can't find my Mac.</summary><p>Both must be on the same Wi-Fi. Some routers block device discovery ("client isolation"). Use "Connect by IP address" with the address shown in the Mac's Devices window.</p></details>
+      <details><summary>What happens if the connection drops mid-transfer?</summary><p>The partial file is deleted, and the phone sends it again when it reconnects.</p></details>
+      <details><summary>Can I use a password manager safely?</summary><p>Yes. Passwords copied from password managers are marked concealed or sensitive, and ClipSync never sends them.</p></details>
+      <details><summary>What's coming next?</summary><p>On the list: images on the clipboard, sending folders, and phone notifications on the Mac. The protocol is platform-neutral, so other clients may follow. No dates promised.</p></details>
+    </div>
+  </div>
+</section>
+
+<!-- ================= SUPPORT ================= -->
+<section class="alt support">
+  <div class="wrap narrow">
+    <img src="/assets/logo.svg" alt="" width="56" height="56" style="margin:0 auto 18px">
+    <h2 style="font-size:1.8rem;margin-bottom:12px">Free and private.</h2>
+    <p class="muted" style="margin:0 auto 24px;max-width:34em">No ads, no accounts, no tracking. If ClipSync saves you time, you can support its development.</p>
+    <a class="btn" href="https://ko-fi.com/nitesh000"><svg class="heart"><use href="#i-heart"/></svg>Support on Ko-fi</a>
+  </div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/assets/logo.svg" alt="" width="24" height="24" style="width:24px;height:24px">ClipSync</a>
+    <span>© 2026 ClipSync. Free and private.</span>
+    <nav aria-label="Footer">
+      <a href="/how-it-works/">How it works</a>
+      <a href="/privacy/">Privacy policy</a>
+      <a href="https://github.com/Nitesh000/clipsync">GitHub</a>
+      <a href="https://github.com/Nitesh000/clipsync/releases">Releases</a>
+      <a href="https://ko-fi.com/nitesh000">Support on Ko-fi ♥</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

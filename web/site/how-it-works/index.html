@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How ClipSync works: pairing, encryption and Fast transfer</title>
+  <meta name="description" content="The technical story behind ClipSync: QR pairing, AES-256-GCM encryption, local discovery, the transfer pipeline and the Fast transfer direct link.">
+  <link rel="canonical" href="https://clipsync.thecodingant.in/how-it-works/">
+  <meta name="theme-color" content="#0d9488">
+  <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+  <link rel="icon" href="/assets/logo-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/logo-180.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta property="og:title" content="How ClipSync works">
+  <meta property="og:description" content="Pairing, encryption, discovery, the transfer pipeline and Fast transfer.">
+  <meta property="og:image" content="https://clipsync.thecodingant.in/assets/android/feature-graphic-1024x500.png">
+  <link rel="stylesheet" href="/css/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/assets/logo.svg" alt="" width="30" height="30">ClipSync</a>
+    <nav class="nav" aria-label="Main">
+      <a href="/#features">Features</a>
+      <a href="/#speed">Speed</a>
+      <a href="/#privacy">Privacy</a>
+      <a href="/how-it-works/" aria-current="page">How it works</a>
+      <a href="/#faq">FAQ</a>
+    </nav>
+    <a class="btn small nav-cta" href="/#download">Download</a>
+  </div>
+</header>
+
+<main id="main" class="doc">
+  <div class="wrap narrow">
+    <div class="eyebrow">How it works</div>
+    <h1>Under the hood</h1>
+    <p class="lede">The technical story for the curious: how your devices pair, how every byte is encrypted, and how ClipSync keeps the network, not the app, as the only limit on speed.</p>
+
+    <nav class="toc" aria-label="On this page">
+      <b>On this page</b>
+      <ol>
+        <li><a href="#shape">The shape of it</a></li>
+        <li><a href="#pairing">Pairing</a></li>
+        <li><a href="#encryption">Encryption</a></li>
+        <li><a href="#features">Features</a></li>
+        <li><a href="#clipboard">Clipboard sync</a></li>
+        <li><a href="#files">File transfer</a></li>
+        <li><a href="#fast">Fast transfer</a></li>
+        <li><a href="#discovery">Discovery and reconnection</a></li>
+        <li><a href="#power">Low power by design</a></li>
+        <li><a href="#stack">Tech stack</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="shape">The shape of it</h2>
+    <ul>
+      <li><b>The Mac is the hub.</b> It advertises itself on your local network over Bonjour, accepts connections from paired phones over WebSocket, and handles pairing.</li>
+      <li><b>The phone is the client.</b> It finds the Mac and connects, and reconnects on its own after sleep, network changes or app restarts.</li>
+      <li><b>Everything is local.</b> There's no relay server, no account and no internet requirement.</li>
+    </ul>
+
+    <h2 id="pairing">Pairing (one time)</h2>
+    <ol>
+      <li>The Mac shows a QR code. It holds the Mac's id and name and a <b>one-time 256-bit pairing key</b>, plus optionally the Mac's address for networks where discovery is blocked. The code is valid for 2 minutes, for one use.</li>
+      <li>The phone scans it and connects in pairing mode, sending a pairing request encrypted with that one-time key.</li>
+      <li>The Mac asks you: "Pair with “Pixel 8”?"</li>
+      <li>On Allow, the Mac generates a fresh <b>256-bit device key</b> for this pair and sends it over the encrypted channel. The Mac stores it in the macOS Keychain; the phone stores it wrapped by the Android Keystore. The pairing key is discarded.</li>
+      <li>From then on the phone connects as itself, and the Mac refuses any device it doesn't know.</li>
+    </ol>
+
+    <h2 id="encryption">Encryption</h2>
+    <p><b>Every frame</b> is encrypted with AES-256-GCM using the pair's device key. That covers both control messages and file data.</p>
+    <div class="frame" aria-label="Frame layout: 96-bit random nonce, ciphertext, 128-bit authentication tag">
+      <span class="n">nonce · 96 bit</span><span class="ct">ciphertext</span><span class="t">tag · 128 bit</span>
+    </div>
+    <ul>
+      <li><b>Tampering:</b> a modified frame fails authentication and the connection is closed.</li>
+      <li><b>Replays:</b> every message carries a unique id and a timestamp. Messages more than two minutes off, or already seen, are dropped.</li>
+      <li><b>Hello check:</b> after connecting, both sides exchange a hello naming the device and protocol version. A mismatch is refused.</li>
+      <li><b>Implementation:</b> on the Mac, encryption uses <code>ring</code> with the CPU's AES hardware instructions.</li>
+    </ul>
+
+    <h2 id="features">Every feature is switchable</h2>
+    <ul>
+      <li>Clipboard, Files and Fast transfer are separate features, plus any extensions you add.</li>
+      <li>On connect, both sides list what they have enabled. Only the features <b>both</b> sides have on are active.</li>
+      <li>Turning a feature off on either side switches it off for that pair instantly, without reconnecting.</li>
+      <li>Extensions are separate programs in any language that talk to the app with JSON over stdin/stdout. If one crashes, the app restarts it with backoff. It can never take the app down.</li>
+    </ul>
+
+    <h2 id="clipboard">Clipboard sync</h2>
+    <ul>
+      <li>The Mac checks the pasteboard's change counter: a cheap check that only runs while a phone is connected.</li>
+      <li>New text goes to every connected device, never back to where it came from.</li>
+      <li>Text that apps mark as <b>concealed or transient</b> (password managers) is never read or sent.</li>
+      <li>Android doesn't let apps read the clipboard in the background, so phone → Mac is a deliberate tap: a Quick Settings tile, a notification button, the share sheet, or automatically while ClipSync is on screen.</li>
+      <li>Limit: 1 MB of text.</li>
+    </ul>
+
+    <h2 id="files">File transfer</h2>
+    <ol>
+      <li><b>Offer:</b> the sender announces the name, size and type.</li>
+      <li><b>Accept:</b> the receiver accepts automatically or after asking you, and opens a temporary file.</li>
+      <li><b>Stream:</b> the data flows as 64 KB encrypted chunks with strictly increasing sequence numbers.</li>
+      <li><b>Done:</b> the sender sends the SHA-256 of the whole file. The receiver checks the size and hash, syncs to disk, and renames to the final name, never overwriting an existing file. A mismatch means the file is discarded and you're told.</li>
+      <li>Either side can <b>cancel</b> at any time. A dropped connection cleans up the partial file, and the phone offers the file again after reconnecting.</li>
+    </ol>
+    <h3>Why it's fast</h3>
+    <ul>
+      <li><b>A pipeline.</b> One thread does large 1 MB disk reads and the SHA-256, another encrypts, and an I/O stage batches many frames into each network write. All three run at the same time.</li>
+      <li><b>Zero-copy buffers and bounded queues.</b> Memory stays flat for multi-GB files, and a slow receiver slows the sender down (backpressure) instead of piling up data.</li>
+      <li><b>Hardware-accelerated encryption.</b> The Mac's engine moves about 1.0–1.2 GB/s in loopback benchmarks, encryption included, so the network is the limit, never the app.</li>
+      <li><b>On Android,</b> reading and sending overlap the same way, the socket keeps up to 4 MB queued to keep fast Wi-Fi busy, and received files are written by a separate thread so the network never waits on the disk.</li>
+    </ul>
+
+    <h2 id="fast">Fast transfer (direct link for big files)</h2>
+    <p><b>The problem:</b> through a home router, each byte crosses the air twice: phone → router → Mac. On a 2.4 GHz network that can mean only a few MB/s.</p>
+    <p><b>Why not AirDrop's method:</b> AirDrop uses Apple's AWDL radio protocol, which Android can't speak, and macOS doesn't offer Wi-Fi Direct to apps.</p>
+    <p><b>ClipSync's answer,</b> for files of 100 MB or more:</p>
+    <ol>
+      <li>The phone starts a <b>Wi-Fi Direct group</b>: a temporary private WPA2 network with a random name and password, new each session. It tries 5 GHz first, then specific 5 GHz channels, then any band. If Wi-Fi Direct can't start, it falls back to Android's local-only hotspot.</li>
+      <li>The phone sends the credentials to the Mac <b>over the existing encrypted link</b>.</li>
+      <li>The Mac joins it as a normal Wi-Fi client and announces itself with an <b>encrypted beacon</b>, sealed with the pair's key, so only your paired phone can read or trust it.</li>
+      <li>The phone connects to the Mac over the direct link, and transfers run there.</li>
+      <li>When both sides are idle, the phone closes the network. The Mac forgets it and macOS reconnects to your usual Wi-Fi.</li>
+    </ol>
+    <h3>Safety nets on the Mac</h3>
+    <ul>
+      <li>The phone never connects within 30 seconds → back to your usual network.</li>
+      <li>The direct network disappears, or the link drops for 10 seconds → back.</li>
+      <li>60 seconds with no traffic → back.</li>
+      <li>Your usual network isn't back within 20 seconds → Wi-Fi is power-cycled once.</li>
+    </ul>
+    <p>If anything prevents a direct link, the transfer continues over your normal Wi-Fi and a notification explains why in plain words. The trade-off: a Mac has one Wi-Fi radio, so its internet pauses for the duration. That's shown in a notification, and the feature can be turned off.</p>
+    <p class="muted small">The Mac joins networks with the system's own tools, which need no Location permission. That matters because recent macOS hides Wi-Fi network names from apps without it.</p>
+
+    <h2 id="discovery">Discovery and reconnection</h2>
+    <ul>
+      <li>The Mac advertises itself over Bonjour/mDNS with its id and name. The phone only connects to Macs it has paired with.</li>
+      <li>Keep-alive: one WebSocket ping every 60 seconds, chosen for battery. Two missed replies means the connection is dead.</li>
+      <li>The Mac notices sleep, wake and network changes and announces itself again.</li>
+      <li>If two connections from the same phone overlap (say, after a network switch), the newest one wins.</li>
+      <li>Router blocking discovery? Connect by IP address instead.</li>
+    </ul>
+
+    <h2 id="power">Low power by design</h2>
+    <ul>
+      <li>No polling timers while idle, apart from the 60-second keep-alive and a 30-second network check.</li>
+      <li>The clipboard watcher only runs while a phone is connected, at low priority.</li>
+      <li>macOS App Nap is allowed while idle. A keep-awake assertion is held only during transfers, so they run at full speed and the Mac doesn't sleep mid-transfer.</li>
+      <li>On Android, discovery runs in short bursts that back off while the app is closed, reconnects back off from 1 second to 5 minutes, and wake and Wi-Fi locks are held only during transfers.</li>
+    </ul>
+
+    <h2 id="stack">Tech stack</h2>
+    <div class="table-wrap">
+      <table>
+        <tr><th></th><th>Mac</th><th>Android</th></tr>
+        <tr><td><b>Language</b></td><td>Rust core with no UI dependency, Tauri 2 shell</td><td>Kotlin, Jetpack Compose (Material You)</td></tr>
+        <tr><td><b>Networking</b></td><td>tokio, tokio-tungstenite, mdns-sd</td><td>WebSocket client, Android NSD</td></tr>
+        <tr><td><b>Crypto</b></td><td>ring (AES-256-GCM, SHA-256)</td><td>AES-256-GCM, key wrapped by Android Keystore</td></tr>
+        <tr><td><b>Key storage</b></td><td>macOS Keychain</td><td>Android Keystore, excluded from cloud backup</td></tr>
+        <tr><td><b>Requires</b></td><td>macOS 13 Ventura or later</td><td>Android 10 or newer (Fast transfer: 13+)</td></tr>
+      </table>
+    </div>
+
+    <p style="margin-top:48px"><a href="/">← Back to ClipSync</a> &nbsp;·&nbsp; <a href="/privacy/">Privacy policy</a></p>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/assets/logo.svg" alt="" width="24" height="24" style="width:24px;height:24px">ClipSync</a>
+    <span>© 2026 ClipSync. Free and private.</span>
+    <nav aria-label="Footer">
+      <a href="/how-it-works/">How it works</a>
+      <a href="/privacy/">Privacy policy</a>
+      <a href="https://github.com/Nitesh000/clipsync">GitHub</a>
+      <a href="https://ko-fi.com/nitesh000">Support on Ko-fi ♥</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
