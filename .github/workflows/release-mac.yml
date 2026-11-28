@@ -1,5 +1,5 @@
 # Test, build and release ClipSync for Mac, then update the Homebrew tap.
-# See web/BUILD.md → Mac for the secrets and how each step works.
+# See web/instructions/BUILD.md → Mac for the secrets and how each step works.
 #
 # Trigger: push a tag like v0.1.0 (it must match "version" in
 # mac/src-tauri/tauri.conf.json). Running it manually builds the DMG and
@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   mac:
-    runs-on: macos-14 # Apple silicon; builds both architectures
+    runs-on: macos-latest # Apple silicon; builds both architectures (macos-14 was retired)
     outputs:
       version: ${{ steps.meta.outputs.version }}
       sha256: ${{ steps.meta.outputs.sha256 }}

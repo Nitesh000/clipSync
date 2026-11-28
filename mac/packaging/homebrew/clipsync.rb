@@ -6,15 +6,15 @@
 #
 #   brew install --cask nitesh000/tap/clipsync
 #
-# Assumes the releases are published at github.com/Nitesh000/clipsync with
+# Assumes the releases are published at github.com/Nitesh000/clipSync with
 # tags like v0.1.0. Change `url`, `homepage` and `livecheck` if the repo is
 # named differently.
 cask "clipsync" do
   version "0.1.0"
   sha256 "REPLACE_WITH_SHA256_OF_DMG"
 
-  url "https://github.com/Nitesh000/clipsync/releases/download/v#{version}/ClipSync_#{version}_universal.dmg",
-      verified: "github.com/Nitesh000/clipsync/"
+  url "https://github.com/Nitesh000/clipSync/releases/download/v#{version}/ClipSync_#{version}_universal.dmg",
+      verified: "github.com/Nitesh000/clipSync/"
   name "ClipSync"
   desc "Shared clipboard and fast file transfer between Android and Mac"
   homepage "https://clipsync.thecodingant.in/"

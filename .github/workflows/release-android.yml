@@ -42,10 +42,12 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3 # SDK + accepted licenses
-
-      - name: Install SDK packages
-        run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "platform-tools"
+      # Accepts the SDK licenses and installs exactly these packages. The action's default list
+      # includes "tools", which Google removed from the SDK repository, so sdkmanager fails on it.
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-37.2 build-tools;37.0.0"
+          log-accepted-android-sdk-licenses: false
 
       - uses: gradle/actions/setup-gradle@v4 # caches Gradle + dependencies
 
