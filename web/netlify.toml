@@ -1,0 +1,17 @@
+# Netlify config for the ClipSync website. Netlify reads this file because
+# the site's base directory is set to `web`; paths below are relative to it.
+[build]
+  command = "sh scripts/build-site.sh"
+  publish = "_site"
+
+# Long-lived caching for images; pages, CSS and JS revalidate on each visit.
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
