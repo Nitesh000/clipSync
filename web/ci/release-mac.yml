@@ -1,0 +1,119 @@
+# DRAFT GitHub Actions workflow: build, test and release ClipSync for Mac,
+# then update the Homebrew tap. Copy it to .github/workflows/release-mac.yml
+# in the repo. Assumes the repo root contains mac/ (and app/, web/).
+# See web/BUILD.md for the secrets and how each step works.
+#
+# Trigger: push a tag like v0.1.0 (it must match "version" in
+# mac/src-tauri/tauri.conf.json), or run it manually.
+
+name: Release Mac
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # create the GitHub Release
+
+jobs:
+  mac:
+    runs-on: macos-14 # Apple silicon; builds both architectures
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      sha256: ${{ steps.meta.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mac -> target
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Test
+        working-directory: mac/src-tauri
+        run: |
+          cargo test --no-default-features --features clipboard,files
+          cargo clippy --workspace --all-targets -- -D warnings
+
+      # Optional: real signing + notarization. Without these secrets the app
+      # is ad-hoc signed ("-"), which is fine for a personal tap but not for
+      # the official homebrew/cask (see BUILD.md).
+      - name: Build universal app + DMG
+        working-directory: mac/src-tauri
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          ARGS=(--target universal-apple-darwin)
+          if [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            # tauri.conf.json pins "-" (ad-hoc); override it with the real
+            # identity. jq builds the JSON so spaces/quotes in it are safe.
+            ARGS+=(--config "$(jq -cn --arg id "$APPLE_SIGNING_IDENTITY" '{bundle:{macOS:{signingIdentity:$id}}}')")
+          fi
+          # The DMG step (bundle_dmg.sh scripts Finder) is occasionally flaky;
+          # retry it. Compilation is cached, so retries are quick.
+          for attempt in 1 2 3; do
+            if cargo tauri build "${ARGS[@]}"; then exit 0; fi
+            echo "::warning::tauri build failed (attempt $attempt), retrying"
+            hdiutil info | awk '/\/Volumes\/ClipSync/ {print $1}' | xargs -I{} hdiutil detach -force {} || true
+          done
+          exit 1
+
+      - name: Collect artifacts
+        id: meta
+        run: |
+          VERSION=$(jq -r .version mac/src-tauri/tauri.conf.json)
+          DMG="mac/target/universal-apple-darwin/release/bundle/dmg/ClipSync_${VERSION}_universal.dmg"
+          test -f "$DMG"
+          SHA=$(shasum -a 256 "$DMG" | cut -d' ' -f1)
+          echo "$SHA  ClipSync_${VERSION}_universal.dmg" > "$DMG.sha256"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "dmg=$DMG" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ steps.meta.outputs.dmg }}
+            ${{ steps.meta.outputs.dmg }}.sha256
+
+  tap:
+    # Updates Casks/clipsync.rb in github.com/Nitesh000/homebrew-tap.
+    needs: mac
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Nitesh000/homebrew-tap
+          token: ${{ secrets.TAP_GITHUB_TOKEN }} # fine-grained PAT: contents read/write on homebrew-tap only
+          path: tap
+      - name: Write cask
+        run: |
+          mkdir -p tap/Casks
+          sed -e 's/^  version ".*"/  version "${{ needs.mac.outputs.version }}"/' \
+              -e 's/^  sha256 ".*"/  sha256 "${{ needs.mac.outputs.sha256 }}"/' \
+              mac/packaging/homebrew/clipsync.rb > tap/Casks/clipsync.rb
+      - name: Commit and push
+        working-directory: tap
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/clipsync.rb
+          git commit -m "clipsync ${{ needs.mac.outputs.version }}" || exit 0
+          git push
