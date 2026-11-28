@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Send Files</title>
+  <link rel="stylesheet" href="style.css" />
+  <style>
+    body { display: flex; flex-direction: column; gap: 12px; }
+    #zone {
+      border: 2px dashed var(--line); border-radius: 14px; padding: 34px 12px; text-align: center;
+      transition: .12s; color: var(--muted);
+    }
+    #zone.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text); }
+    #zone .big { font-size: 30px; margin-bottom: 6px; }
+    select { font: inherit; width: 100%; }
+    #transfers .row { flex-direction: column; align-items: stretch; gap: 4px; }
+    .t-head { display: flex; gap: 8px; align-items: center; }
+  </style>
+</head>
+<body>
+  <select id="target"></select>
+  <div id="zone">
+    <div class="big">⇪</div>
+    <div>Drop files here to send them</div>
+    <p style="margin-top:10px"><button id="choose">Choose Files…</button></p>
+  </div>
+  <h2 style="margin:4px 0 0">Transfers</h2>
+  <div class="card list" id="transfers"><div class="empty">No transfers yet</div></div>
+  <script type="module" src="drop.js"></script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Settings</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <h2 style="margin-top:0">Features</h2>
+  <div class="card list" id="plugins"></div>
+  <p class="small muted" style="margin-top:8px">
+    Extensions add more features. To install one, put its folder in the extensions folder.
+    <button class="link" id="open-plugins">Open Extensions Folder</button>
+  </p>
+
+  <h2>Files</h2>
+  <div class="card list">
+    <div class="row">
+      <div class="grow"><div class="name">Accept files automatically</div><div class="small muted">When off, ClipSync asks before saving each file.</div></div>
+      <span id="auto-accept"></span>
+    </div>
+    <div class="row">
+      <div class="grow"><div class="name">Fast transfer for big files</div><div class="small muted">For files over 100 MB, connects straight to your phone’s hotspot instead of going through your router. This Mac’s internet pauses until the transfer finishes.</div><div class="small err" id="err-fast"></div></div>
+      <span id="fast"></span>
+    </div>
+    <div class="row">
+      <div class="grow"><div class="name">Save received files in</div><div class="small muted mono" id="download-dir"></div></div>
+      <button id="choose-dir">Choose…</button>
+    </div>
+  </div>
+
+  <h2>About</h2>
+  <div class="card about">
+    <img src="app-icon.png" alt="" width="56" height="56" />
+    <div class="grow">
+      <div class="name">ClipSync</div>
+      <div class="small muted" id="version"></div>
+      <p class="small" style="margin:8px 0 12px">Free and private. No ads, no accounts, no tracking. If ClipSync saves you time, you can support its development.</p>
+      <div class="pills">
+        <button class="pill filled" data-link="kofi"><span aria-hidden="true">♥</span> Support on Ko-fi</button>
+        <button class="pill" data-link="website"><span aria-hidden="true">⌂</span> Website</button>
+        <button class="pill" data-link="privacy"><span aria-hidden="true">🔒</span> Privacy Policy</button>
+      </div>
+    </div>
+  </div>
+  <h2>General</h2>
+  <div class="card list">
+    <div class="row">
+      <div class="grow"><div class="name">Open at login</div><div class="small muted">Keeps your devices in sync from the moment you log in.</div></div>
+      <span id="login"></span>
+    </div>
+  </div>
+  <script type="module" src="plugins.js"></script>
+</body>
+</html>
