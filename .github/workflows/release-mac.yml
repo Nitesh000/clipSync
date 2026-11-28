@@ -52,7 +52,9 @@ jobs:
           workspaces: mac -> target
 
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        # Pinned: bundling behaviour changes between minor versions (2.13
+        # stopped bundling extra workspace binaries). Bump deliberately.
+        run: cargo install tauri-cli --version "~2.13.0" --locked
 
       - name: Test
         working-directory: mac/src-tauri
@@ -114,7 +116,16 @@ jobs:
             echo "sha256=$SHA"
             echo "dmg=$DMG"
           } >> "$GITHUB_OUTPUT"
-          lipo -archs "mac/target/universal-apple-darwin/release/bundle/macos/ClipSync.app/Contents/MacOS/clipsync"
+          # Check the shipped app: both binaries universal, CLI and Share
+          # extension present, signature valid including nested code.
+          APP=mac/target/universal-apple-darwin/release/bundle/macos/ClipSync.app
+          for bin in clipsync-app clipsync; do
+            echo "$bin: $(lipo -archs "$APP/Contents/MacOS/$bin")"
+            lipo "$APP/Contents/MacOS/$bin" -verify_arch arm64 x86_64
+          done
+          test -d "$APP/Contents/PlugIns/ClipSyncShare.appex"
+          codesign --verify --deep --strict "$APP"
+          echo "app bundle OK"
 
       - uses: actions/upload-artifact@v4
         with:

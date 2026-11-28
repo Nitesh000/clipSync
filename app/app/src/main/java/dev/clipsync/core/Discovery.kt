@@ -83,7 +83,6 @@ class Discovery(context: Context) {
         private val nsd: NsdManager,
         private val emit: (DiscoveryEvent) -> Unit,
     ) : Resolver {
-        private val executor = Executors.newSingleThreadExecutor()
         private val callbacks = HashMap<String, NsdManager.ServiceInfoCallback>()
 
         @Synchronized
@@ -101,7 +100,7 @@ class Discovery(context: Context) {
                 override fun onServiceInfoCallbackUnregistered() {}
             }
             callbacks[info.serviceName] = cb
-            runCatching { nsd.registerServiceInfoCallback(info, executor, cb) }
+            runCatching { nsd.registerServiceInfoCallback(info, CALLBACK_EXECUTOR, cb) }
                 .onFailure { callbacks.remove(info.serviceName) }
         }
 
@@ -114,7 +113,11 @@ class Discovery(context: Context) {
         override fun stop() {
             callbacks.values.forEach { runCatching { nsd.unregisterServiceInfoCallback(it) } }
             callbacks.clear()
-            executor.shutdown()
+            // Don't shut the executor down: unregistering is asynchronous, and NsdManager still
+            // delivers onServiceInfoCallbackUnregistered (and possibly a last update) to it
+            // afterwards. A shut-down executor rejects that on NsdManager's thread, which crashed
+            // the whole app each time discovery stopped (i.e. right after connecting in the
+            // background), so the service restarted and reconnected in a loop.
         }
     }
 
@@ -172,6 +175,14 @@ class Discovery(context: Context) {
     companion object {
         const val SERVICE_TYPE = "_clipsync._tcp"
         private const val TAG = "Discovery"
+
+        /**
+         * One thread for NsdManager service-info callbacks, for the life of the process. It must
+         * outlive every browse session (see [CallbackResolver.stop]). Idle, it costs nothing.
+         */
+        private val CALLBACK_EXECUTOR = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "nsd-callbacks").apply { isDaemon = true }
+        }
 
         @SuppressLint("NewApi")
         internal fun toServerInfo(info: NsdServiceInfo, addresses: List<InetAddress>): ServerInfo? {

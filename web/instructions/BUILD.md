@@ -25,7 +25,7 @@ Everything needed to build both apps by hand or in GitHub Actions. The workflows
 | macOS | 13+ to run; build on a recent macOS with Xcode Command Line Tools | `xcode-select --install` |
 | Rust | stable (tested with 1.95), edition 2021 | `rustup` |
 | Rust targets | `aarch64-apple-darwin`, `x86_64-apple-darwin` (for universal builds) | `rustup target add x86_64-apple-darwin aarch64-apple-darwin` |
-| Tauri CLI | 2.x (tested with 2.11) | `cargo install tauri-cli --version "^2" --locked` |
+| Tauri CLI | 2.13.x (pinned in CI; 2.11 also works) | `cargo install tauri-cli --version "~2.13.0" --locked` |
 
 - No Node or npm is needed: the windows are plain HTML/JS in `mac/src/`.
 - Optional: Node 22.6+, only to run the sample TypeScript extension.
@@ -72,9 +72,9 @@ cargo tauri build --target universal-apple-darwin    # Apple silicon + Intel →
   - `pluginkit -m -i in.thecodingant.clipsync.share`
 
 **The CLI is bundled** at `ClipSync.app/Contents/MacOS/clipsync`, and the Homebrew cask links it onto `PATH`.
-- Tauri bundles every binary in the workspace but only compiles the app binary itself.
-- `mac/scripts/bundle-cli.sh` builds the CLI for the target being bundled. It runs as Tauri's `beforeBundleCommand`, set in `tauri.conf.json`. For universal builds it builds both architectures and joins them with `lipo`.
-- Without that hook, a clean checkout or a universal build fails with `Failed to copy binary … /clipsync`.
+- `mac/scripts/bundle-cli.sh` runs as Tauri's `beforeBundleCommand`. It builds the CLI for the target being bundled (for universal builds, both architectures joined with `lipo`), signs it, and stages it at `target/cli-bundle/clipsync`.
+- `tauri.conf.json` → `bundle.macOS.files` copies it to `Contents/MacOS/clipsync`.
+- This is explicit on purpose. Tauri CLI ≤ 2.11 bundled every workspace binary on its own, but **2.13 doesn't**: the first CI release shipped without the CLI. The workflow pins `~2.13.0` and checks that the CLI and the Share extension are inside the app.
 
 **Verified 2026-11-28:**
 - `cargo tauri build --target universal-apple-darwin` produces `ClipSync_0.1.0_universal.dmg` (about 9 MB).
