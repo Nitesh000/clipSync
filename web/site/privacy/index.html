@@ -59,7 +59,7 @@
       <table>
         <tr><th>Data</th><th>What happens to it</th></tr>
         <tr><td><b>Clipboard text</b></td><td>Sent directly to your paired devices on your local network, encrypted. Never stored by ClipSync beyond placing it on the other device's clipboard. Copies that password managers mark as concealed or sensitive are never sent.</td></tr>
-        <tr><td><b>Files you send</b></td><td>Streamed directly to your paired device, encrypted, and saved in its Downloads folder (or a folder you choose on the Mac). Nothing is kept anywhere else.</td></tr>
+        <tr><td><b>Files and folders you send</b></td><td>Streamed directly to the paired device you pick, encrypted, and saved in its Downloads folder (or a folder you choose on the Mac). Folders keep their subfolder structure. Nothing is kept anywhere else.</td></tr>
         <tr><td><b>Device names and ids</b></td><td>Exchanged between your paired devices so they can recognise each other and show you which one is which. Stored only on those devices.</td></tr>
         <tr><td><b>Pairing keys</b></td><td>Created once when you scan the pairing code. Stored in the macOS Keychain on the Mac and wrapped by the Android Keystore on the phone. On Android, app data is excluded from cloud backup and device-to-device transfer, so keys never leave the phone.</td></tr>
         <tr><td><b>Settings</b></td><td>Stored locally on each device.</td></tr>
@@ -102,7 +102,7 @@
       <li><b>Unpair</b> a device from either side to delete its key and stop all syncing with it.</li>
       <li><b>Uninstall</b> the Android app to remove all of its data.</li>
       <li>On the Mac, quit and delete the app. If you installed with Homebrew, <code>brew uninstall --zap --cask clipsync</code> also removes settings, logs and the login item.</li>
-      <li>Files you received are ordinary files in your Downloads folder. Delete them as you would any other file.</li>
+      <li>Files and folders you received are ordinary files in your Downloads folder. Delete them as you would any other file.</li>
     </ul>
 
     <h2>This website</h2>

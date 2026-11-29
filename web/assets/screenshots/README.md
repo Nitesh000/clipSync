@@ -12,10 +12,12 @@ Real screenshots from both apps, for the repo README, the website and the stores
 
 | File | What to capture |
 |---|---|
-| `menu.png` | The menu-bar menu open, showing "Connected to <phone>" |
+| `menu.png` | The menu-bar menu open, showing "Connected to <phone>" and "Send Files or Folders…" |
 | `pair.png` | Pair New Device window with the QR code |
 | `devices.png` | Devices window with at least one connected phone |
+| `send-to.png` | The "Send to…" picker after Share → ClipSync on a folder: the folder summary on top ("248 files · 1.8 GB"), one connected (blue) and one not-connected (grey) device |
 | `transfers.png` | Transfers window mid-transfer (progress bar, percent, speed) plus a finished one |
+| `transfers-folder.png` | Transfers window with a folder row mid-transfer ("96 of 248 files · IMG_2041.HEIC", bytes and speed) |
 | `settings.png` | Settings: features, Files options (Fast transfer on) and the About card |
 | `settings-dark.png` | The same in dark mode |
 | `notification-receiving.png` | The "Receiving from <phone>… Click to see progress" notification |
@@ -23,13 +25,15 @@ Real screenshots from both apps, for the repo README, the website and the stores
 
 ## Android: `android/`
 
-The same list is in `../../ANDROID.md` → "Screenshots worth taking". Take them on the phone (Power + Volume down), in portrait.
+The same list is in `../../instructions/ANDROID.md` → "Screenshots worth taking". Take them on the phone (Power + Volume down), in portrait.
 
 | File | What to capture |
 |---|---|
 | `devices.png` | Devices screen: "ClipSync is on · Syncing with <Mac>" card, the connected Mac with its "Send clipboard" button |
 | `pair.png` | Pair New Device: the QR scanner pointed at the Mac's pairing code |
+| `send-to.png` | The "Send to" sheet: a folder summary on top ("TestAlbum · 4 files · 4.0 MB") and a connected Mac |
 | `transfers.png` | Transfers screen mid-transfer: progress bar, "45% · X of Y · MB/s · time left", Cancel; ideally a finished one below with Open |
+| `transfers-folder.png` | Transfers screen with a folder row ("7 of 16 · 40% …") and a finished one with "Open folder" |
 | `transfer-card.png` | *(optional)* Devices screen with the "transfer in progress" card at the top |
 | `notification.png` | Notification shade: a transfer notification with progress bar, percent and speed, plus the always-on ClipSync notification with its "Send clipboard" button |
 | `notification-request.png` | *(optional)* Incoming file request with Accept / Decline (Settings → Incoming files → Ask) |

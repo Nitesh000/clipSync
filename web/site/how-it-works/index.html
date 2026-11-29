@@ -108,12 +108,21 @@
 
     <h2 id="files">File transfer</h2>
     <ol>
+      <li><b>Choose:</b> you pick the device first, in the "Send to…" picker, like AirDrop.</li>
       <li><b>Offer:</b> the sender announces the name, size and type.</li>
       <li><b>Accept:</b> the receiver accepts automatically or after asking you, and opens a temporary file.</li>
       <li><b>Stream:</b> the data flows as 64 KB encrypted chunks with strictly increasing sequence numbers.</li>
       <li><b>Done:</b> the sender sends the SHA-256 of the whole file. The receiver checks the size and hash, syncs to disk, and renames to the final name, never overwriting an existing file. A mismatch means the file is discarded and you're told.</li>
       <li>Either side can <b>cancel</b> at any time. A dropped connection cleans up the partial file, and the phone offers the file again after reconnecting.</li>
     </ol>
+    <h3>Folders</h3>
+    <ul>
+      <li><b>A folder is a group of ordinary transfers.</b> Each file still travels as its own encrypted stream with its own SHA-256 check, one after another, so a folder moves at the same speed as single files. Every file carries its path inside the folder and a shared group id with the folder's name, file count and total size.</li>
+      <li><b>One decision per folder.</b> In "ask every time" mode the receiver is asked once, for example "Pixel 8 wants to send “Photos” (120 files, 1.2 GB)", and the rest of the folder follows without asking.</li>
+      <li><b>Structure is rebuilt safely.</b> Each path component is sanitized like a file name, and <code>.</code> and <code>..</code> are dropped, so nothing can be written outside the download folder. The top folder is made unique once ("Photos (1)"), and everything lands inside it.</li>
+      <li><b>What's skipped:</b> hidden files, symbolic links and empty folders. Up to 10,000 files per send.</li>
+      <li><b>Cancelling</b> from either side stops the whole folder. If a few files fail, the rest still arrive and the summary says so: "118 of 120 files received".</li>
+    </ul>
     <h3>Why it's fast</h3>
     <ul>
       <li><b>A pipeline.</b> One thread does large 1 MB disk reads and the SHA-256, another encrypts, and an I/O stage batches many frames into each network write. All three run at the same time.</li>
@@ -125,7 +134,7 @@
     <h2 id="fast">Fast transfer (direct link for big files)</h2>
     <p><b>The problem:</b> through a home router, each byte crosses the air twice: phone → router → Mac. On a 2.4 GHz network that can mean only a few MB/s.</p>
     <p><b>Why not AirDrop's method:</b> AirDrop uses Apple's AWDL radio protocol, which Android can't speak, and macOS doesn't offer Wi-Fi Direct to apps.</p>
-    <p><b>ClipSync's answer,</b> for files of 100 MB or more:</p>
+    <p><b>ClipSync's answer,</b> for files of 100 MB or more, or folders whose files add up to that:</p>
     <ol>
       <li>The phone starts a <b>Wi-Fi Direct group</b>: a temporary private WPA2 network with a random name and password, new each session. It tries 5 GHz first, then specific 5 GHz channels, then any band. If Wi-Fi Direct can't start, it falls back to Android's local-only hotspot.</li>
       <li>The phone sends the credentials to the Mac <b>over the existing encrypted link</b>.</li>

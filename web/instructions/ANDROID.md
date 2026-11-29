@@ -1,6 +1,6 @@
 # ClipSync for Android
 
-Everything Android-specific, for the website and the Play Store listing. Written by the Android side; last updated 2026-11-28, evening (app version 0.1.0).
+Everything Android-specific, for the website and the Play Store listing. Written by the Android side; last updated 2026-11-29 (app version 0.2.0).
 
 **Status labels used below:** ✅ **verified** (tested end-to-end against the real Mac app; pairing, connecting and file transfer have also been used on a real phone) · 🧪 **emulator only** (works or was measured on the Android emulator, not yet on a real phone) · ❓ **unverified** (designed and built, not yet measured or confirmed). Don't publish anything ❓ as fact.
 
@@ -39,6 +39,16 @@ Everything Android-specific, for the website and the Play Store listing. Written
 ### Files
 
 - **Send anything from the share sheet.** Photos, videos, PDFs, APKs, any file, one or many at once: Share → ClipSync. ✅
+- **Or from the app:** the **Send** button on the Devices screen → **Files…** or **Folder…** (Android's own file and folder pickers). 🧪
+- **Choose who to send to first, like AirDrop.** Sharing or picking always opens a **"Send to"** sheet: what's being sent on top ("TestAlbum · 4 files · 4.0 MB", or "2 files · 3.0 MB · a.txt, b.bin"), then the paired Macs. Connected Macs are tappable; others are greyed out as "Not connected" and light up live as they connect (about 6 s after the Mac came back, in testing). Tap a Mac and the Transfers screen opens with the progress. The sheet shows even with one Mac, so sending always looks the same. 🧪
+- **Folders, both ways.** 🧪 (tested end-to-end against the 0.2.0 Mac build on the emulator; checksums verified)
+  - **Phone → Mac:** pick a folder and it arrives on the Mac with its subfolders intact. Hidden files (names starting with ".") and empty folders are skipped. Up to 10,000 files per folder.
+  - **Mac → phone:** a folder from the Mac lands in **Downloads/<Folder>** with its subfolders. If that folder already exists it becomes "Photos (1)", never mixed with what's there.
+  - **Several files at once** travel as one group too (shown as "3 items"), but land loose in Downloads.
+  - **Folders from a file manager's Share button:** Android apps share a folder as loose files. ClipSync puts the tree back when those files span subfolders ("Trip/Day 2/…"). A folder with no subfolders, shared that way, arrives as loose files. **Send → Folder… in the app always keeps the folder.** Say this on the site; don't promise "share a folder" on Android. 🧪 (logic unit-tested; not yet tried with a real file manager)
+  - **One of everything per folder:** in "Ask every time" mode, one prompt for the whole folder ("Yúu wants to send “Photos”: 120 files, 1.2 GB"); one row on the Transfers screen ("7 of 16 · 40% · 310 MB of 763 MB · 24.5 MB/s · 18 s left"); one notification at the end ("Received 120 files from Yúu"), which opens the folder.
+  - **Cancel stops the whole folder,** from either side, and says how far it got ("Cancelled · 8 of 16 files received"). If some files fail, the rest still arrive and the summary says "118 of 120 files received".
+  - **Fast transfer counts the whole folder:** a folder of many small photos that adds up to 100 MB or more uses the direct link too.
 - **Receive into Downloads.** Files from the Mac are saved straight to the phone's Downloads folder, so they appear in the Files app, Gallery and other apps. The notification opens the file in one tap. ✅
 - **Accept automatically or ask every time.** Set in Settings → Incoming files. "Ask" shows Accept/Decline buttons on the notification. They react instantly: Accept turns the notification straight into the progress bar, and Decline makes it disappear. The real work happens a moment later in the background. 🧪
 - **Live progress in the notification:** a progress bar plus "video.mp4 · 45% · 24.1 MB/s", refreshed once a second (smooth, and light on battery), with a Cancel button that works instantly. ✅
@@ -46,7 +56,7 @@ Everything Android-specific, for the website and the Play Store listing. Written
   - a direction arrow, the file name, "To/From <Mac>" and the size
   - a live progress bar, "45% · 720 MB of 1.6 GB · 24.1 MB/s · about 1 min left"
   - a Cancel button while running
-  - when finished, "Done · average 24.1 MB/s · Saved to Downloads" with an Open button, or a plain-language reason if it failed
+  - when finished, "Done · average 24.1 MB/s · Saved to Downloads" with an Open button (Open folder for folders), or a plain-language reason if it failed
     While something is transferring, a summary card with a progress bar sits at the top of the Devices screen. 🧪
 - **"Received" notification** opens the file directly; tapping "Sent" or "Couldn't send/receive" ones opens the Transfers screen. 🧪
 - **Every file is verified.** A SHA-256 checksum is checked at the end, so a damaged file is never saved as if it were complete. 🧪
@@ -178,6 +188,8 @@ The user takes these on a real paired phone. File names and exact contents are i
 5. `quick-settings.png`: Quick Settings with the "Send clipboard" tile.
 6. `clipboard-sent.png`: the "Clipboard sent to <Mac>" message at the bottom after tapping Send clipboard.
 7. `share.png`: share sheet with ClipSync in it.
+7b. `send-to.png`: the "Send to" sheet with a folder summary and a connected Mac.
+7c. `transfers-folder.png`: Transfers screen with a folder row ("7 of 16 · 40% …") and a finished one with "Open folder".
 8. `plugins.png`: Plugins screen with Clipboard, Files and "Fast transfer for big files".
 9. `settings.png`: About card with the Ko-fi and Website pills.
 10. Optional: `transfer-card.png`, `notification-request.png` (Accept/Decline), `devices-dark.png`.
@@ -199,8 +211,8 @@ Done in the app:
 
 Still to do before submitting:
 
-- **Signed release build** (needs an upload keystore; Play App Signing recommended).
-- **Privacy policy page** at `https://clipsync.thecodingant.in/privacy`, linked from the listing.
+- ~~Signed release build~~ done: CI signs with the upload key (Play App Signing recommended when creating the app).
+- ~~Privacy policy page~~ done: live at `https://clipsync.thecodingant.in/privacy/`; link it from the listing.
 - **Data safety form:** "No data collected" and "No data shared". Data goes device-to-device on the user's own network and never reaches the developer. Encrypted in transit: yes.
 - **Foreground service declaration** in Play Console for `connectedDevice`: explain that it keeps the link to the user's paired computer open for clipboard and file sync. Play may ask for a short video showing the feature.
 - Store listing text, feature graphic and screenshots (see above).

@@ -31,8 +31,9 @@ ClipSync connects your Android phone and your Mac so they work like one device: 
 - **Battery touch:** the Mac only watches the clipboard while a phone is actually connected.
 
 ### File transfer
-- **What:** send any file, any size, either way.
-  - On the Mac: **Share → ClipSync** from Finder or any app, drag files onto the Send Files window, use **Send File…** in the menu bar, or use the command line.
+- **What:** send any file or folder, any size, either way.
+  - **Choose who first, like AirDrop:** sharing opens a "Send to…" picker with your devices; tap one and the transfer screen opens with live progress.
+  - On the Mac: **Share → ClipSync** from Finder or any app (files and folders), drag files or folders onto the Transfers window, use **Send Files or Folders…** in the menu bar, or use the command line (`clipsync send Photos/`).
   - On the phone: see ANDROID.md for how sending works there.
 - **Details:**
   - Every file is checked end to end with SHA-256, so a damaged file is discarded, never saved.
@@ -41,6 +42,7 @@ ClipSync connects your Android phone and your Mac so they work like one device: 
   - Several files queue up and go one after another.
   - Received files go to Downloads (or a folder you choose), with a notification. Click it to show the file in Finder.
   - Files are never overwritten: a duplicate gets "name (1).ext".
+  - **Folders** keep their structure (subfolders and names). They're asked about once, shown as one row with "96 of 248 files", and announced with one notification. No zipping, no speed loss: each file streams at full speed, and a big folder uses Fast transfer as a whole.
   - You can accept automatically (the default) or confirm each file.
 - **Resilience:** if the connection drops mid-transfer, the half-received file is cleaned up and the phone automatically offers it again when it reconnects.
 
@@ -77,7 +79,7 @@ ClipSync connects your Android phone and your Mac so they work like one device: 
 ### Menu bar app (Mac)
 - Lives in the menu bar, with no Dock icon.
 - Opens at login if you want.
-- One click for Send File…, Send Clipboard, Transfers…, Show Last Received File, Pair New Device…, Devices…, Settings….
+- One click for Send Files or Folders…, Send Clipboard, Transfers…, Show Last Received File, Pair New Device…, Devices…, Settings….
 
 ### Features you can switch on and off
 - Every feature (Clipboard, Files, and Fast transfer under Files) can be turned off. Switching a feature off stops its background work entirely.
@@ -167,7 +169,7 @@ How it stays this low:
 - **Does my data go through the cloud?** No. Everything stays on your local network, encrypted end to end.
 - **Why does my Mac's internet pause during big transfers?** Fast transfer joins a private Wi-Fi Direct network from your phone for a direct, faster link. A Mac has one Wi-Fi radio, so it can't stay on your home network at the same time. It goes back automatically when the transfer finishes. You can turn this off under Settings → Files.
 - **Is there a file size limit?** No practical limit. Multi-GB videos are fine.
-- **Can it send folders?** Not yet. Send the files, or zip the folder first.
+- **Can it send folders?** Yes, since 0.2.0. Share a folder (or drop it on the Transfers window) and it arrives with its subfolders intact.
 - **Does it sync images on the clipboard?** Not yet; text only.
 - **Does it drain my battery?** It's designed not to: the Mac idles at zero CPU, and the phone only sends a tiny keep-alive once a minute. Real-phone battery use over a day is **unverified**.
 - **My phone can't find my Mac.** Both must be on the same Wi-Fi. Some routers block device discovery ("client isolation"). Use "connect by IP" with the address shown in Devices.
@@ -200,7 +202,7 @@ How it stays this low:
 
 ## Not built yet (possible roadmap, don't promise dates)
 
-- Images on the clipboard; sending folders.
+- Images on the clipboard.
 - Phone notifications on the Mac (protocol `notify` v1 agreed; a sample extension exists).
 - iPhone/Windows/Linux clients (the protocol is platform-neutral).
 - Signed and notarized Mac release (currently ad-hoc signed).

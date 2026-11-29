@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ClipSync: shared clipboard and fast file transfer between Android and Mac</title>
-  <meta name="description" content="Copy on your Mac, paste on your Android phone. Send files of any size either way at the full speed of your network. Private, encrypted end to end, no account.">
+  <meta name="description" content="Copy on your Mac, paste on your Android phone. Send files and whole folders of any size either way at the full speed of your network. Private, encrypted end to end, no account.">
   <link rel="canonical" href="https://clipsync.thecodingant.in/">
   <meta name="theme-color" content="#0d9488">
   <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
@@ -14,7 +14,7 @@
   <link rel="manifest" href="site.webmanifest">
   <meta property="og:type" content="website">
   <meta property="og:title" content="ClipSync: your Android phone and your Mac, finally on speaking terms">
-  <meta property="og:description" content="Shared clipboard and fast file transfer between Android and Mac. Private, encrypted, no account.">
+  <meta property="og:description" content="Shared clipboard and fast file and folder transfer between Android and Mac. Private, encrypted, no account.">
   <meta property="og:url" content="https://clipsync.thecodingant.in/">
   <meta property="og:image" content="https://clipsync.thecodingant.in/assets/android/feature-graphic-1024x500.png">
   <meta property="og:site_name" content="ClipSync">
@@ -78,7 +78,7 @@
       <img class="hero-icon" src="assets/logo.svg" alt="ClipSync app icon" width="76" height="76">
       <div class="eyebrow">For Android and Mac</div>
       <h1>Your Android phone and your Mac, <span class="grad">finally on speaking terms.</span></h1>
-      <p class="lede">Copy on one, paste on the other. Send files of any size either way at the full speed of your network. Private, encrypted end to end, and no account.</p>
+      <p class="lede">Copy on one, paste on the other. Send files and whole folders of any size either way at the full speed of your network. Private, encrypted end to end, and no account.</p>
       <div class="cta-row">
         <a class="btn" href="https://github.com/Nitesh000/clipsync/releases" data-release="mac"><svg><use href="#i-apple"/></svg>Download for Mac</a>
         <a class="btn secondary" href="https://github.com/Nitesh000/clipsync/releases" data-release="android"><svg><use href="#i-android"/></svg>Get it for Android</a>
@@ -97,7 +97,7 @@
         <div class="menubar"><span>Fri 9:41</span><svg class="tray"><use href="#i-clip"/></svg></div>
         <div class="item status"><span class="dot"></span>Connected to Pixel 8</div>
         <hr>
-        <div class="item hl"><span>Send File…</span></div>
+        <div class="item hl"><span>Send Files or Folders…</span></div>
         <div class="item"><span>Send Clipboard</span></div>
         <div class="item"><span>Transfers…</span></div>
         <div class="item"><span>Show Last Received File</span></div>
@@ -151,7 +151,7 @@
       <div class="card">
         <div class="icon"><svg><use href="#i-bolt"/></svg></div>
         <h3>Fast files</h3>
-        <p>Any file, any size, either way, at the full speed of your network. For big files, a direct link takes your router out of the path.</p>
+        <p>Any file or folder, any size, either way, at the full speed of your network. Pick the device first, like AirDrop. For big transfers, a direct link takes your router out of the path.</p>
       </div>
       <div class="card">
         <div class="icon"><svg><use href="#i-lock"/></svg></div>
@@ -195,19 +195,30 @@
     <div class="feature flip">
       <div>
         <div class="eyebrow">File transfer</div>
-        <h3>Any file. Any size. Either way.</h3>
-        <p>Screenshots, photos, multi-GB videos, APKs, PDFs. Drag them onto the Mac's Send Files window, or Share → ClipSync on your phone.</p>
+        <h3>Any file or folder. Any size. Either way.</h3>
+        <p>Screenshots, photos, whole folders, multi-GB videos, APKs, PDFs. Share → ClipSync, choose the device, done. Folders (on Android: Send → Folder… in the app) arrive with their subfolders intact.</p>
         <ul class="checks">
-          <li><span><b>Checked end to end.</b> Every file is verified with SHA-256. A damaged file is discarded, never saved.</span></li>
+          <li><span><b>Choose who first, like AirDrop.</b> Sharing opens a "Send to…" picker with your devices. Connected ones are ready to tap; the others light up as they connect.</span></li>
+          <li><span><b>Whole folders, both ways.</b> Subfolders and names stay intact, and the folder lands as "Photos", or "Photos (1)" if that's taken. One prompt, one row in Transfers ("96 of 248 files") and one notification for the whole folder.</span></li>
+          <li><span><b>Checked end to end.</b> Every file, including each file in a folder, is verified with SHA-256. A damaged file is discarded, never saved.</span></li>
           <li><span><b>Never overwrites.</b> A duplicate becomes "name (1).ext".</span></li>
           <li><span><b>Lands where you expect:</b> Downloads on both devices (or a folder you choose on the Mac), with a notification that opens the file.</span></li>
-          <li><span><b>Queues and cancels.</b> Send several at once; cancel from either side.</span></li>
+          <li><span><b>Queues and cancels.</b> Send several at once; cancel from either side. Cancelling a folder stops the whole folder.</span></li>
           <li><span><b>Survives hiccups.</b> If the connection drops, the partial file is cleaned up and the phone sends it again when it reconnects.</span></li>
-          <li><span>Accept automatically (the default), or confirm each file.</span></li>
+          <li><span>Accept automatically (the default), or confirm each file or folder. Hidden files and symlinks are skipped; up to 10,000 files per send.</span></li>
         </ul>
       </div>
       <div class="panel" aria-hidden="true">
         <h4>Transfers</h4>
+        <div class="row">
+          <span class="dir"><svg><use href="#i-up"/></svg></span>
+          <div class="grow">
+            <div class="name">Photos</div>
+            <div class="bar"><span></span></div>
+            <div class="meta">To Pixel 8 · 96 of 248 files · IMG_2041.HEIC</div>
+          </div>
+          <span class="pill-btn">Cancel</span>
+        </div>
         <div class="row">
           <span class="dir"><svg><use href="#i-down"/></svg></span>
           <div class="grow">
@@ -243,15 +254,15 @@
         <h3>Always know how far along it is.</h3>
         <p>Click or tap any transfer notification to see exactly where it's at.</p>
         <ul class="checks">
-          <li><span><b>On the Mac,</b> the Transfers window shows direction, a progress bar, percent, bytes done, live speed and Cancel, including transfers that started before you opened it.</span></li>
-          <li><span><b>On the phone,</b> the Transfers screen shows "45% · 720 MB of 1.6 GB · speed · time left". Finished ones show the average speed and where the file was saved.</span></li>
+          <li><span><b>On the Mac,</b> the Transfers window shows direction, a progress bar, percent, bytes done, live speed and Cancel, including transfers that started before you opened it. A folder is one row: "96 of 248 files".</span></li>
+          <li><span><b>On the phone,</b> the Transfers screen shows "45% · 720 MB of 1.6 GB · speed · time left". Finished ones show the average speed and where the file was saved, with Open or Open folder.</span></li>
           <li><span>The ongoing notification carries a live progress bar and a Cancel button that works instantly.</span></li>
         </ul>
       </div>
       <div class="panel" aria-hidden="true">
         <h4>Notifications</h4>
         <div class="row"><span class="dir"><svg><use href="#i-down"/></svg></span><div class="grow"><div class="name">Receiving from Pixel 8</div><div class="meta">Click to see progress</div></div></div>
-        <div class="row"><span class="dir"><svg><use href="#i-check"/></svg></span><div class="grow"><div class="name">Received from Pixel 8</div><div class="meta">holiday-4k.mov · Click to show in Finder</div></div></div>
+        <div class="row"><span class="dir"><svg><use href="#i-check"/></svg></span><div class="grow"><div class="name">Received from Pixel 8</div><div class="meta">“Photos” · 248 files · Click to show in Finder</div></div></div>
         <div class="row"><span class="dir"><svg><use href="#i-bolt"/></svg></span><div class="grow"><div class="name">Fast transfer on</div><div class="meta">Connected directly to Pixel 8. This Mac's internet is paused until the transfer finishes.</div></div></div>
         <div class="row"><span class="dir"><svg><use href="#i-info"/></svg></span><div class="grow"><div class="name">File not sent</div><div class="meta">Pixel 8 is receiving another file. Try again in a moment.</div></div></div>
       </div>
@@ -340,7 +351,7 @@
             <text x="37" y="114">Phone</text><text x="359" y="114">Mac</text>
           </g>
         </svg>
-        <p class="muted">For files over 100 MB, the phone opens a temporary private Wi-Fi Direct network (5 GHz when it can) and the Mac joins it. The same idea AirDrop uses, built from what Android and macOS allow.</p>
+        <p class="muted">For files over 100 MB, or folders that add up to that, the phone opens a temporary private Wi-Fi Direct network (5 GHz when it can) and the Mac joins it. The same idea AirDrop uses, built from what Android and macOS allow.</p>
       </div>
     </div>
 
@@ -431,8 +442,9 @@
         <header><img src="assets/mac/icon.png" alt="" width="52" height="52"><div><h3>ClipSync for Mac</h3><span class="muted small">macOS 13 Ventura or later · Apple silicon and Intel</span></div></header>
         <ul>
           <li><b>Lives in the menu bar,</b> with no Dock icon. Open at login if you like.</li>
-          <li><b>One click</b> for Send File…, Send Clipboard, Transfers…, Show Last Received File, Pair New Device…, Devices… and Settings….</li>
-          <li><b>Send Files window:</b> drop files, pick "All connected devices" or one, and watch live progress and speed.</li>
+          <li><b>One click</b> for Send Files or Folders…, Send Clipboard, Transfers…, Show Last Received File, Pair New Device…, Devices… and Settings….</li>
+          <li><b>Send to… picker:</b> like AirDrop. Share files or folders and pick the device; offline devices light up as they connect.</li>
+          <li><b>Transfers window:</b> drop files or folders, watch live progress and speed. A folder is one row: "96 of 248 files".</li>
           <li><b>Devices:</b> rename this Mac and each phone, see which are connected and which features each uses, unpair with a confirm step.</li>
           <li><b>Native touches:</b> system notifications, Show in Finder, macOS dialogs, dark mode.</li>
           <li><b>Friendly messages,</b> never error codes. A warning appears in the menu if macOS blocks clipboard access, with the fix.</li>
@@ -440,7 +452,7 @@
         <h4>Permissions macOS may ask for</h4>
         <ul>
           <li><b>Local Network:</b> to find your phone and accept its connection.</li>
-          <li><b>Incoming connections:</b> if your firewall is on.</li>
+          <li><b>Incoming connections:</b> if your firewall is on. Click Allow, or your phone can't reach your Mac.</li>
           <li><b>Notifications:</b> for transfer and pairing notices.</li>
           <li><b>Paste from Other Apps:</b> to read the clipboard you want synced.</li>
         </ul>
@@ -449,8 +461,9 @@
         <header><img src="assets/android/adaptive-preview-512.png" alt="" width="52" height="52"><div><h3>ClipSync for Android</h3><span class="muted small">Android 10 or newer · Fast transfer on Android 13+</span></div></header>
         <ul>
           <li><b>Share sheet:</b> send photos, videos, PDFs, APKs or selected text with Share → ClipSync, one file or many.</li>
+          <li><b>Send to… sheet:</b> like AirDrop. Pick the Mac first; offline Macs light up as they connect. Send whole folders too, from the Send button in the app.</li>
           <li><b>Quick Settings tile</b> and a notification button to send the clipboard from anywhere.</li>
-          <li><b>Received files go to Downloads,</b> so they show up in Files, Gallery and other apps. The notification opens them in one tap.</li>
+          <li><b>Received files go to Downloads,</b> so they show up in Files, Gallery and other apps. Folders keep their subfolders. The notification opens them in one tap.</li>
           <li><b>Transfers screen</b> with progress, speed and time left; a summary card on the Devices screen while anything is moving.</li>
           <li><b>One switch</b> at the top of Devices pauses everything: no service, no connection, no notification until you turn it back on.</li>
           <li><b>Material You:</b> follows your wallpaper colours and themed icons.</li>
@@ -464,7 +477,7 @@
       </div>
     </div>
 
-    <div class="grid-2" style="margin-top:20px">
+    <div class="grid-3" style="margin-top:20px">
       <div class="card tight">
         <h3>Why phone → Mac needs one tap</h3>
         <p class="muted small">Since Android 10, apps can't read the clipboard unless they're on screen. That protects you from apps that spy on your clipboard, and it applies to every app. The Mac → phone direction has no such limit, so it's fully automatic.</p>
@@ -472,6 +485,10 @@
       <div class="card tight">
         <h3>Why there's always a notification</h3>
         <p class="muted small">Android requires a visible notification for any app that stays connected in the background. ClipSync's is silent and low-priority, and you can minimise it in Android's notification settings.</p>
+      </div>
+      <div class="card tight">
+        <h3>Why folders go through the app</h3>
+        <p class="muted small">When you share a folder from a file manager, most apps hand over its files one by one, not the folder itself, so the folder's name and layout can get lost on the way. In ClipSync, <b>Send → Folder…</b> opens Android's own folder picker instead. It gives ClipSync access to just the folder you choose, only until it's sent, so every subfolder arrives intact. On the Mac, Share passes the folder itself, so either way works.</p>
       </div>
     </div>
   </div>
@@ -498,6 +515,7 @@
       <div class="term" aria-label="Example clipsync commands">
         <div class="term-bar"><i></i><i></i><i></i></div>
 <span class="p">$</span> clipsync send ./build.apk --to pixel
+<span class="p">$</span> clipsync send ~/Pictures/Trip/ <span class="c"># whole folders too</span>
 <span class="p">$</span> echo "hi from the terminal" | clipsync clip
 <span class="p">$</span> clipsync status
 <span class="p">$</span> clipsync devices
@@ -525,10 +543,17 @@
       <div class="card">
         <h3>ClipSync for Mac</h3>
         <span class="ver" data-release-version="mac">macOS 13 Ventura or later · Universal</span>
-        <p class="muted" style="margin:0">Install with Homebrew. It adds the app and the <code>clipsync</code> command:</p>
-        <div class="cmd"><code>brew install --cask nitesh000/tap/clipsync</code><button class="copy" type="button" data-copy="brew install --cask nitesh000/tap/clipsync">Copy</button></div>
+        <p class="muted" style="margin:0">Install with Homebrew. It keeps ClipSync updated and adds the <code>clipsync</code> command. Add the tap once, then install:</p>
+        <div class="cmd"><code>brew tap nitesh000/tap</code><button class="copy" type="button" data-copy="brew tap nitesh000/tap">Copy</button></div>
+        <div class="cmd"><code>brew install --cask clipsync</code><button class="copy" type="button" data-copy="brew install --cask clipsync">Copy</button></div>
         <div class="cta-row"><a class="btn" href="https://github.com/Nitesh000/clipsync/releases" data-release="mac"><svg><use href="#i-apple"/></svg>Download the DMG</a></div>
-        <p class="muted small" style="margin:0">If macOS says the app can't be opened, go to System Settings → Privacy &amp; Security and click <b>Open Anyway</b>.</p>
+        <details class="note">
+          <summary>“ClipSync Not Opened” on first launch?</summary>
+          <p>ClipSync isn't notarized by Apple yet, so macOS asks the first time. Click <b>Done</b>, then open <b>System Settings → Privacy &amp; Security</b>, find <i>“ClipSync” was blocked</i>, and click <b>Open Anyway</b>. Or run this in Terminal:</p>
+          <div class="cmd"><code>xattr -dr com.apple.quarantine /Applications/ClipSync.app</code><button class="copy" type="button" data-copy="xattr -dr com.apple.quarantine /Applications/ClipSync.app">Copy</button></div>
+          <p>You may need to do this again after installing a new version.</p>
+        </details>
+        <p class="muted small" style="margin:0">If your Mac's firewall is on, macOS may ask whether ClipSync can accept incoming connections. Click <b>Allow</b>, or your phone can't reach your Mac.</p>
       </div>
       <div class="card">
         <h3>ClipSync for Android</h3>
@@ -538,7 +563,7 @@
         <p class="muted small" style="margin:0">Each release lists SHA-256 checksums. On phones with aggressive battery savers (some Samsung, Xiaomi, OnePlus, Huawei), set ClipSync's battery use to "Unrestricted". The app links you to the right setting.</p>
       </div>
     </div>
-    <p class="footnote">Both devices need to be on the same Wi-Fi network. Fast transfer creates its own direct link for big files.</p>
+    <p class="footnote">Both devices need to be on the same Wi-Fi network. Fast transfer creates its own direct link for big files and folders.</p>
   </div>
 </section>
 
@@ -557,13 +582,15 @@
       <details><summary>Why does my Mac's internet pause during big transfers?</summary><p>Fast transfer joins a private Wi-Fi Direct network from your phone for a direct link. A Mac has one Wi-Fi radio, so it can't stay on your home network at the same time. It goes back automatically when the transfer finishes. You can turn this off under Settings → Files.</p></details>
       <details><summary>Is there a file size limit?</summary><p>No practical limit. Multi-GB videos are fine.</p></details>
       <details><summary>Why do I have to tap to send my phone's clipboard?</summary><p>Since Android 10, no app can read the clipboard in the background. It's a privacy protection that applies to every app. Use the Quick Settings tile, the notification button or the share sheet. Mac → phone is fully automatic.</p></details>
-      <details><summary>Can it send folders?</summary><p>Not yet. Send the files, or zip the folder first.</p></details>
+      <details><summary>Can it send folders?</summary><p>Yes. On the Mac, share or drop a folder. On Android, use Send → Folder… in the app. It arrives with its subfolders intact, at full speed, with one prompt and one notification for the whole folder.</p></details>
+      <details><summary>Why can a folder I share from my phone's file manager arrive as loose files?</summary><p>Most file managers share a folder's files one by one, without the folder itself. ClipSync rebuilds the folder when the files come from several subfolders, but a folder with no subfolders arrives as loose files. To always keep the folder, open ClipSync and use <b>Send → Folder…</b>. It uses Android's own folder picker, which gives ClipSync access to just that folder, only until it's sent. Single files and several files work fine from the share sheet.</p><p>Android doesn't allow picking all of Internal storage or the Download folder itself; pick a folder inside them.</p></details>
       <details><summary>Does it sync images on the clipboard?</summary><p>Not yet. Text only, up to 1 MB.</p></details>
       <details><summary>Does it drain my battery?</summary><p>It's designed not to. The Mac idles with no wakeups, and the phone sends only a tiny keep-alive once a minute, with discovery rationed while the app is closed.</p></details>
-      <details><summary>My phone can't find my Mac.</summary><p>Both must be on the same Wi-Fi. Some routers block device discovery ("client isolation"). Use "Connect by IP address" with the address shown in the Mac's Devices window.</p></details>
+      <details><summary>My phone can't find my Mac.</summary><p>Both must be on the same Wi-Fi. If the Mac's firewall is on, make sure ClipSync is allowed to accept incoming connections (System Settings → Network → Firewall). Some routers block device discovery ("client isolation"); use "Connect by IP address" with the address shown in the Mac's Devices window.</p></details>
+      <details><summary>macOS says “ClipSync Not Opened”. Is it safe?</summary><p>ClipSync isn't notarized by Apple yet, so macOS can't verify it the first time. Click Done, then go to System Settings → Privacy &amp; Security and click Open Anyway, or run <code>xattr -dr com.apple.quarantine /Applications/ClipSync.app</code> in Terminal. You may need to do this again after an update.</p></details>
       <details><summary>What happens if the connection drops mid-transfer?</summary><p>The partial file is deleted, and the phone sends it again when it reconnects.</p></details>
       <details><summary>Can I use a password manager safely?</summary><p>Yes. Passwords copied from password managers are marked concealed or sensitive, and ClipSync never sends them.</p></details>
-      <details><summary>What's coming next?</summary><p>On the list: images on the clipboard, sending folders, and phone notifications on the Mac. The protocol is platform-neutral, so other clients may follow. No dates promised.</p></details>
+      <details><summary>What's coming next?</summary><p>On the list: images on the clipboard and phone notifications on the Mac. The protocol is platform-neutral, so other clients may follow. No dates promised.</p></details>
     </div>
   </div>
 </section>

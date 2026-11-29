@@ -310,3 +310,10 @@ th { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; colo
 .frame .n { background: color-mix(in srgb, var(--blue) 18%, var(--surface)); flex: 1; }
 .frame .ct { background: color-mix(in srgb, var(--teal) 16%, var(--surface)); flex: 4; }
 .frame .t { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); flex: 1.3; }
+
+/* collapsible note inside a card (e.g. the first-launch tip) */
+details.note { border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; background: var(--bg-alt); font-size: 0.88rem; }
+details.note summary { cursor: pointer; padding: 10px 0; font-weight: 600; }
+details.note p { margin: 0 0 10px; color: var(--muted); }
+details.note .cmd { margin: 0 0 10px; background: var(--surface); }
+.download .card .cmd + .cmd { margin-top: -6px; }

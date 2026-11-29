@@ -16,7 +16,7 @@
 ---
 
 - **Instant clipboard.** Copy on your Mac and it's on your phone. From the phone it's one tap: a Quick Settings tile, the notification button or Share → ClipSync.
-- **Fast files.** Any file, any size, either way, verified with SHA-256. For files over 100 MB, Fast transfer opens a direct Wi-Fi Direct link so data skips your router.
+- **Fast files and folders.** Any file or folder, any size, either way, verified with SHA-256. Like AirDrop, you pick the device first, then watch the progress. For files over 100 MB, Fast transfer opens a direct Wi-Fi Direct link so data skips your router.
 - **Private by design.** Local network only, AES-256-GCM with a key per paired device, no servers, no analytics.
 - **For power users.** A `clipsync` CLI and drop-in extensions in any language.
 
@@ -81,8 +81,8 @@ The wire protocol is documented in [`mac/PROTOCOL-NOTES.md`](mac/PROTOCOL-NOTES.
 | Website | Push changes under `web/site/` or `web/assets/` to `main` | Netlify rebuilds on push; [`pages.yml`](.github/workflows/pages.yml) deploys to GitHub Pages |
 
 ```sh
-git tag v0.1.0 && git push origin v0.1.0                  # Mac
-git tag android-v0.1.0 && git push origin android-v0.1.0  # Android
+git tag v0.2.0 && git push origin v0.2.0                  # Mac
+git tag android-v0.2.0 && git push origin android-v0.2.0  # Android
 ```
 
 ### Repository secrets

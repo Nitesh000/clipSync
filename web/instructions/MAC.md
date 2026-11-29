@@ -12,9 +12,9 @@
 |---|---|
 | Status line | "No devices connected" / "Connected to Pixel 8" / "2 devices connected" |
 | Warning line (only when needed) | For example, when macOS blocks clipboard access. Click it for the fix. |
-| Send File… | Pick files and send them to connected devices |
+| Send Files or Folders… | Pick files and/or folders in one panel, then choose the device in the "Send to…" picker |
 | Send Clipboard | Push the current clipboard text right now |
-| Transfers… | The Send Files window: drop zone, target picker, live transfers |
+| Transfers… | The Transfers window: drop zone, target picker, live transfers |
 | Show Last Received File | Reveals it in Finder |
 | Pair New Device… | QR pairing window |
 | Devices… | Paired devices, rename, unpair, connect-by-IP addresses |
@@ -32,10 +32,16 @@
 - **Devices:**
   - this Mac's name, which you can rename
   - each paired device: connection dot, name, platform, active features as chips, and Send… / Rename / Unpair (with a confirm step)
-- **Send Files:**
+- **Send to… (the device picker, like AirDrop):**
+  - opens for Share → ClipSync, Open With → ClipSync and Send Files or Folders…
+  - on top: what's being sent (icon, name, "248 files · 1.8 GB")
+  - below: every paired device as a round icon with its name. Connected ones are blue and clickable; others are grey with "Not connected" (or "Files is off") and light up live when they connect
+  - click a device to send; the picker closes and Transfers opens. Esc or Cancel closes it
+- **Transfers:**
   - a target picker ("All connected devices" or one device)
-  - a drop zone with Choose Files…
+  - a drop zone for files and folders, with one Choose… button (files and folders in the same panel)
   - a transfer list with direction, progress bar, live speed, Cancel, and Show in Finder
+  - a folder (or several files sent together) is one row: "96 of 248 files · IMG_2041.HEIC", with the bytes and speed below. If it stops, the row says "Cancelled" or "Stopped" next to the name and the reason on the line below, e.g. "1 of 52 files. Pixel 8 cancelled it."
 - **Settings:**
   - Features: Clipboard, Files, and any extensions
   - Files:
@@ -49,11 +55,18 @@
 
 ## Share menu
 
-- Finder, and any app with a Share button, lists **ClipSync** in its Share menu. Choosing it sends the selected files to the connected phone and opens Transfers.
+- Finder, and any app with a Share button, lists **ClipSync** in its Share menu, for files **and folders**. Choosing it opens the **Send to…** picker; pick a device and Transfers opens with the progress.
 - "Open With → ClipSync" does the same.
-- If the phone isn't connected yet, ClipSync waits up to 10 s for it, then explains.
+- If the phone isn't connected yet, it shows greyed out in the picker and lights up as soon as it connects.
 - The first time, it may need switching on in System Settings → General → Login Items & Extensions → Sharing.
-- It handles files only. Photos from the Photos app aren't supported yet.
+- It handles files and folders. Photos from the Photos app aren't supported yet.
+
+## Folders
+
+- A folder keeps its structure on the other side: subfolders, names and all. It lands in Downloads (or your chosen folder) as `Photos`, or `Photos (1)` if that name is taken.
+- Hidden files (like `.DS_Store`), symbolic links and empty folders are skipped. Up to 10 000 files per send.
+- The receiver is asked once for the whole folder, not per file, and gets one notification at the end ("Received from Pixel 8 · “Photos” · 248 files").
+- Speed is the same as for single files: each file streams at full speed with its own SHA-256 check. A folder over 100 MB in total uses Fast transfer even if every file in it is small.
 
 ## Notifications
 

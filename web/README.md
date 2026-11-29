@@ -4,12 +4,12 @@ This folder holds everything needed to build the ClipSync website later, without
 
 | File | What's in it |
 |---|---|
-| [PRODUCT.md](PRODUCT.md) | What ClipSync is, who it's for, every feature with the benefit behind it, the speed story, the premium experience, privacy, battery, requirements, FAQ, and draft website copy |
-| [HOW-IT-WORKS.md](HOW-IT-WORKS.md) | The technical story for a "How it works" or "Security" page: pairing, encryption, discovery, the transfer pipeline, Fast transfer |
-| [MAC.md](MAC.md) | The Mac app: menu bar, windows, settings, permissions it asks for, CLI, extensions |
-| [ANDROID.md](ANDROID.md) | The Android app (written by the Android side) |
-| [BRAND.md](BRAND.md) | Name, domain, identifiers, voice and tone, words to use and avoid, assets |
-| [BUILD.md](BUILD.md) | How to build, test, sign and release both apps, CI secrets, and Homebrew (tap and official cask) |
+| [PRODUCT.md](instructions/PRODUCT.md) | What ClipSync is, who it's for, every feature with the benefit behind it, the speed story, the premium experience, privacy, battery, requirements, FAQ, and draft website copy |
+| [HOW-IT-WORKS.md](instructions/HOW-IT-WORKS.md) | The technical story for a "How it works" or "Security" page: pairing, encryption, discovery, the transfer pipeline, Fast transfer |
+| [MAC.md](instructions/MAC.md) | The Mac app: menu bar, windows, settings, permissions it asks for, CLI, extensions |
+| [ANDROID.md](instructions/ANDROID.md) | The Android app (written by the Android side) |
+| [BRAND.md](instructions/BRAND.md) | Name, domain, identifiers, voice and tone, words to use and avoid, assets |
+| [BUILD.md](instructions/BUILD.md) | How to build, test, sign and release both apps, CI secrets, and Homebrew (tap and official cask) |
 | [assets/](assets/) | Logo master (`logo.svg`), favicon/PWA PNG sizes, glyph, and app icons (`mac/`, `android/`) |
 
 ## Pages the website must have

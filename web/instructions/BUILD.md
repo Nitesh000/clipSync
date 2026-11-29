@@ -77,7 +77,7 @@ cargo tauri build --target universal-apple-darwin    # Apple silicon + Intel →
 - This is explicit on purpose. Tauri CLI ≤ 2.11 bundled every workspace binary on its own, but **2.13 doesn't**: the first CI release shipped without the CLI. The workflow pins `~2.13.0` and checks that the CLI and the Share extension are inside the app.
 
 **Verified 2026-11-28:**
-- `cargo tauri build --target universal-apple-darwin` produces `ClipSync_0.1.0_universal.dmg` (about 9 MB).
+- `cargo tauri build --target universal-apple-darwin` produces `ClipSync_0.2.0_universal.dmg` (about 9 MB).
 - Both `clipsync-app` and `clipsync` inside it are `x86_64 arm64`.
 - The DMG step failed once and passed on the next run. It scripts Finder, and the workflow retries it.
 
@@ -150,7 +150,7 @@ Without the last two, macOS blocks discovery.
 - **Manual release without CI:**
 
   ```sh
-  shasum -a 256 ClipSync_0.1.0_universal.dmg      # put this in sha256, set version, copy to tap/Casks/clipsync.rb
+  shasum -a 256 ClipSync_0.2.0_universal.dmg      # put this in sha256, set version, copy to tap/Casks/clipsync.rb
   brew install --cask nitesh000/tap/clipsync         # test it
   brew audit --cask --online nitesh000/tap/clipsync  # Homebrew's checks
   ```
@@ -228,8 +228,8 @@ Release builds are minified and resource-shrunk with R8. CI renames the artifact
 ### Versions to bump
 
 In `app/app/build.gradle.kts`, `defaultConfig`:
-- `versionName = "0.1.0"`: shown to users; the release tag must match it (`android-v0.1.0`).
-- `versionCode = 1`: an integer that **must increase on every Play upload**, even for a rebuild of the same version.
+- `versionName = "0.2.0"`: shown to users; the release tag must match it (`android-v0.2.0`).
+- `versionCode = 2`: an integer that **must increase on every Play upload**, even for a rebuild of the same version.
 
 Android's version is independent of the Mac's.
 
