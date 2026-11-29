@@ -1,6 +1,13 @@
 package dev.clipsync.ui
 
+import androidx.compose.ui.text.style.TextAlign
+import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.res.painterResource
+import dev.clipsync.R
+import dev.clipsync.plugins.files.ShareActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,6 +88,40 @@ fun DevicesScreen(modifier: Modifier, onPair: () -> Unit, onTransfers: () -> Uni
     val transfers by Transfers.list.collectAsStateWithLifecycle()
     var unpairTarget by remember { mutableStateOf<PairedPeer?>(null) }
     var addressTarget by remember { mutableStateOf<PairedPeer?>(null) }
+    var sendMenu by remember { mutableStateOf(false) }
+    // Picked files and folders go through the same "Send to" sheet as the share sheet.
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) context.startActivity(ShareActivity.filesIntent(context, uris))
+    }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) {
+            // Persisted, so the grant outlives this screen while the folder sends; released when done.
+            runCatching { context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            context.startActivity(ShareActivity.folderIntent(context, tree))
+        }
+    }
+
+    if (sendMenu) {
+        AlertDialog(
+            onDismissRequest = { sendMenu = false },
+            icon = { Icon(painterResource(R.drawable.ic_upload), null) },
+            title = { Text("What do you want to send?", textAlign = TextAlign.Center) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SendChoice(R.drawable.ic_file, "Files", "One or more files, any size") {
+                        sendMenu = false
+                        pickFiles.launch(arrayOf("*/*"))
+                    }
+                    SendChoice(R.drawable.ic_folder, "Folder", "A whole folder, with its subfolders") {
+                        sendMenu = false
+                        pickFolder.launch(null)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { sendMenu = false }) { Text("Cancel") } },
+        )
+    }
 
     Scaffold(
         modifier = modifier,
@@ -88,12 +129,21 @@ fun DevicesScreen(modifier: Modifier, onPair: () -> Unit, onTransfers: () -> Uni
             TopAppBar(
                 title = { Text("ClipSync") },
                 actions = {
+                    if (peers.isNotEmpty()) IconButton(onClick = onPair) { Icon(Icons.Filled.Add, contentDescription = "Pair device") }
                     IconButton(onClick = onTransfers) { Icon(Icons.Filled.List, contentDescription = "Transfers") }
                 },
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = onPair, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Pair device") })
+            if (peers.isEmpty()) {
+                ExtendedFloatingActionButton(onClick = onPair, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Pair device") })
+            } else if (FilesPlugin.ID in enabledPlugins) {
+                ExtendedFloatingActionButton(
+                    onClick = { sendMenu = true },
+                    icon = { Icon(painterResource(R.drawable.ic_upload), null) },
+                    text = { Text("Send") },
+                )
+            }
         },
     ) { inner ->
         LazyColumn(
@@ -150,7 +200,14 @@ fun DevicesScreen(modifier: Modifier, onPair: () -> Unit, onTransfers: () -> Uni
                                 Column {
                                     if (t.state == Transfers.State.RUNNING) {
                                         LinearProgressIndicator(progress = { t.fraction }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
-                                        Text("${t.percent}% · ${FilesPlugin.formatRate(t.bytesPerSecond)} · tap for details")
+                                        Text(
+                                            listOfNotNull(
+                                                t.takeIf { it.isBatch }?.let { "${it.filesDone} of ${it.files} files" },
+                                                "${t.percent}%",
+                                                FilesPlugin.formatRate(t.bytesPerSecond),
+                                                "tap for details",
+                                            ).joinToString(" · "),
+                                        )
                                     } else {
                                         LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))
                                         Text(t.detail ?: "Starting…")
@@ -171,6 +228,7 @@ fun DevicesScreen(modifier: Modifier, onPair: () -> Unit, onTransfers: () -> Uni
                             Text(
                                 "On your Mac, choose “Pair New Device…” from the ClipSync menu bar icon. Then tap Pair device here and scan the code.",
                                 style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -331,4 +389,21 @@ private fun AddressDialog(peer: PairedPeer, onDismiss: () -> Unit, onSave: (Stri
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+@Composable
+private fun SendChoice(icon: Int, title: String, subtitle: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        ListItem(
+            leadingContent = { Icon(painterResource(icon), null, tint = MaterialTheme.colorScheme.primary) },
+            headlineContent = { Text(title, style = MaterialTheme.typography.titleMedium) },
+            supportingContent = { Text(subtitle) },
+            colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
+        )
+    }
 }

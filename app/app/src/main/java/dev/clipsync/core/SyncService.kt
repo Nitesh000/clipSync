@@ -59,7 +59,11 @@ class SyncService : Service() {
                     if (isEmpty()) IntentCompat.getParcelableArrayListExtra(intent, EXTRA_URIS, Uri::class.java)?.let(::addAll)
                 }
                 // Our URI grant came with this intent: open the files now, before it can lapse.
-                app.registry.get<FilesPlugin>().sendUris(uris)
+                app.registry.get<FilesPlugin>().sendUris(uris, intent.getStringExtra(EXTRA_PEER))
+            }
+            ACTION_SEND_FOLDER -> intent.data?.let { tree ->
+                // A picked folder: we hold a persisted read grant on the tree, released after sending.
+                app.registry.get<FilesPlugin>().sendFolder(tree, intent.getStringExtra(EXTRA_PEER))
             }
         }
         if (app.peers.peers.value.isEmpty()) {
@@ -123,7 +127,10 @@ class SyncService : Service() {
             private set
 
         const val ACTION_SEND_FILES = "in.thecodingant.clipsync.action.SEND_FILES"
+        const val ACTION_SEND_FOLDER = "in.thecodingant.clipsync.action.SEND_FOLDER"
         const val EXTRA_URIS = "uris"
+        /** Which paired Mac to send to (its device id). Without it, the first connected one. */
+        const val EXTRA_PEER = "peer"
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, SyncService::class.java))

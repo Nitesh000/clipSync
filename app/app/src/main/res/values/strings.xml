@@ -26,10 +26,6 @@
     <string name="clip_already_sent">Already sent to your Mac</string>
 
     <string name="files_plugin_off">File sharing is turned off. Turn it on in ClipSync → Plugins.</string>
-    <plurals name="files_sending">
-        <item quantity="one">Sending %1$d file…</item>
-        <item quantity="other">Sending %1$d files…</item>
-    </plurals>
     <string name="files_waiting">Waiting for %1$s to accept…</string>
     <string name="files_reconnecting">Connection lost. Reconnecting to %1$s…</string>
     <string name="files_sending_to">Sending to %1$s</string>
@@ -70,4 +66,27 @@
     <string name="unpaired_title">Unpaired from %1$s</string>
     <string name="unpaired_text">%1$s removed this phone. Pair again to reconnect.</string>
     <string name="files_decline">Decline</string>
+    <!-- Folders and batches (0.2.0) -->
+    <plurals name="files_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="files_n_of_m">%1$d of %2$d</string>
+    <string name="files_preparing">Preparing…</string>
+    <string name="files_preparing_folder">Folder</string>
+    <string name="files_queued">Queued</string>
+    <string name="files_waiting_for_peer">Connection lost. Waiting for %1$s…</string>
+    <string name="files_cant_read_folder">ClipSync couldn\'t read that folder.</string>
+    <string name="files_folder_empty">“%1$s” has no files to send.</string>
+    <string name="files_folder_too_many">That folder has more than %1$d files. Send a smaller folder.</string>
+    <string name="files_batch_offer_title">%1$s wants to send “%2$s”</string>
+    <string name="files_batch_sent">Sent “%1$s” to %2$s</string>
+    <string name="files_batch_sent_partial">Sent %1$d of %2$d files to %3$s</string>
+    <plurals name="files_batch_received">
+        <item quantity="one">Received %1$d file from %2$s</item>
+        <item quantity="other">Received %1$d files from %2$s</item>
+    </plurals>
+    <string name="files_batch_received_partial">%1$d of %2$d files received</string>
+    <string name="files_batch_received_partial_detail">“%1$s” from %2$s. Tap to see what arrived.</string>
+    <string name="files_reason_read_failed">A file couldn\'t be read on this phone, so it was skipped.</string>
 </resources>

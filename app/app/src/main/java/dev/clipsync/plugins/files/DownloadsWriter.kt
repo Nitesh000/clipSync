@@ -7,6 +7,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import java.io.BufferedOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 
@@ -36,11 +37,12 @@ class DownloadsWriter private constructor(
         private const val BUFFER = 1024 * 1024
 
         @Throws(IOException::class)
-        fun create(context: Context, name: String, mime: String): DownloadsWriter {
+        fun create(context: Context, name: String, mime: String, folders: List<String> = emptyList()): DownloadsWriter {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                // MediaStore creates missing folders and renames clashes to "name (1).ext" itself.
+                put(MediaStore.Downloads.RELATIVE_PATH, relativePath(folders))
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
@@ -55,6 +57,18 @@ class DownloadsWriter private constructor(
             // Large buffer: MediaStore files sit behind FUSE, where small writes are expensive.
             return DownloadsWriter(context, uri, BufferedOutputStream(stream, BUFFER))
         }
+
+        /** "Download" or "Download/Photos (1)/2024" (MediaStore's RELATIVE_PATH form). */
+        fun relativePath(folders: List<String>): String =
+            (listOf(Environment.DIRECTORY_DOWNLOADS) + folders).joinToString("/")
+
+        /**
+         * Whether Downloads already has an entry called [name]. Scoped storage still shows every
+         * folder in shared storage, so a plain File check sees folders other apps made too.
+         */
+        @Suppress("DEPRECATION")
+        fun existsInDownloads(name: String): Boolean =
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name).exists()
 
         fun sanitizeName(raw: String): String {
             val base = raw.substringAfterLast('/').substringAfterLast('\\')

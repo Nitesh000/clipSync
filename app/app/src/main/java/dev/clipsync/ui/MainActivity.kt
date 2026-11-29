@@ -1,5 +1,6 @@
 package dev.clipsync.ui
 
+import androidx.compose.foundation.layout.consumeWindowInsets
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -168,7 +169,8 @@ private fun AppRoot(
             }
         },
     ) { padding ->
-        val modifier = Modifier.padding(padding)
+        // Consumed, so a screen that makes room for the keyboard doesn't also count the tab bar twice.
+        val modifier = Modifier.padding(padding).consumeWindowInsets(padding)
         when (tab) {
             Tab.DEVICES -> DevicesScreen(modifier, onPair = { pairing = true }, onTransfers = { showTransfers = true })
             Tab.PLUGINS -> PluginsScreen(modifier)

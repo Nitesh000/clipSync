@@ -46,33 +46,55 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * `files` v1. One active stream per direction per connection; outgoing files are queued
- * per peer. Built to be network-bound: reading, hashing and encryption are far faster than
- * Wi-Fi, ~4 MB stays in flight, and disk writes run off the socket thread.
+ * `files` v1, with folders and batches. One active stream per direction per connection; outgoing
+ * jobs (a file, several files, or a folder) are queued per peer and their files go one at a time.
+ * Built to be network-bound: reading, hashing and encryption are far faster than Wi-Fi, ~4 MB
+ * stays in flight, and disk writes run off the socket thread.
  */
 class FilesPlugin : Plugin {
     override val id = ID
     override val version = 1
     override val title = "Files"
-    override val description = "Share any file to your Mac from the share sheet. Files from your Mac are saved to Downloads."
+    override val description = "Send files and folders to your Mac. Files from your Mac are saved to Downloads."
     override val components: List<Class<*>> = listOf(ShareActivity::class.java)
 
     private var host: PluginHost? = null
     private var scope: CoroutineScope? = null
     private var locks: TransferLocks? = null
 
-    // ---- outgoing state ----
+    // ======================= outgoing state =======================
+
+    /**
+     * One file to send. Shared files are opened eagerly (the URI grant may lapse); files from a picked
+     * folder are opened just before they're offered, so a big folder doesn't hold thousands of descriptors.
+     */
     private class Outgoing(
         val name: String,
         val size: Long,
         val mime: String,
-        val pfd: ParcelFileDescriptor,
-        val spoolFile: File? = null,
+        val path: String? = null,
+        private var pfd: ParcelFileDescriptor? = null,
+        private val uri: Uri? = null,
+        private val spoolFile: File? = null,
     ) {
+        val lazy get() = uri != null
+
+        fun withPath(path: String) = Outgoing(name, size, mime, path, pfd, uri, spoolFile)
+
+        fun open(context: Context): ParcelFileDescriptor = pfd
+            ?: (context.contentResolver.openFileDescriptor(uri ?: throw IOException("no source"), "r") ?: throw IOException("can't open"))
+                .also { pfd = it }
+
         fun close() {
-            runCatching { pfd.close() }
+            runCatching { pfd?.close() }
+            pfd = null
             spoolFile?.delete()
         }
+    }
+
+    /** What the user sent in one go. [batch] is set for a folder or several files. */
+    private class OutJob(val t: OutTransfer, val items: List<Outgoing>, val batch: Batch?, val treeUri: Uri? = null) {
+        val bytes get() = batch?.bytes ?: items.sumOf { it.size }
     }
 
     private sealed class Reply {
@@ -82,24 +104,69 @@ class FilesPlugin : Plugin {
         data object Disconnected : Reply()
     }
 
-    /** One queued file to one peer; survives link drops (each attempt gets a fresh streamId). */
-    private class OutTransfer(val id: UUID, val peerId: String, val notificationId: Int) {
+    private sealed class FileResult {
+        data class Sent(val elapsedMs: Long) : FileResult()
+        data class Failed(val reason: String, val stopsBatch: Boolean) : FileResult()
+        data object Cancelled : FileResult()
+    }
+
+    /** One job to one peer, as the user sees it (one row, one notification). Survives link drops. */
+    private class OutTransfer(val id: UUID, @Volatile var peerId: String, val notificationId: Int) {
         @Volatile var streamId: UUID? = null
+        /** Stop now: set by the user here, or by the receiver's cancel ([remoteReason] then set). */
         @Volatile var cancelled = false
+        @Volatile var remoteReason: String? = null
+        @Volatile var label = ""
+        @Volatile var total = 0L
+        /** 0 for a single file. */
+        @Volatile var files = 0
+        @Volatile var filesDone = 0
+        @Volatile var bytesBefore = 0L
+        @Volatile var accepted = false
+        val userCancelled get() = cancelled && remoteReason == null
     }
 
     private class PeerGone : Exception()
 
-    private class OutQueue(val channel: Channel<Outgoing>, val job: Job)
+    private class OutQueue(val channel: Channel<OutJob>, val job: Job)
 
     private val outQueues = ConcurrentHashMap<String, OutQueue>()
     private val replies = ConcurrentHashMap<UUID, CompletableDeferred<Reply>>()
     /** Streams we finished recently: the receiver may still cancel them (e.g. "checksum mismatch"). */
     private val recentlyDone = ConcurrentHashMap<UUID, String>()
-    /** Active outgoing transfers by transfer id (the id used by the notification's Cancel action). */
+    /** Outgoing jobs by transfer id (the id the notification's Cancel action and the Transfers row carry). */
     private val outTransfers = ConcurrentHashMap<UUID, OutTransfer>()
 
-    // ---- incoming state ----
+    // ======================= incoming state =======================
+
+    private enum class Decision { PENDING, ACCEPTED, DECLINED, CANCELLED }
+
+    /** A batch being received from one peer. Kept until [Batch.FORGET_MS] after its last offer. */
+    private class InBatch(val peer: Peer, val batch: Batch, val notificationId: Int) {
+        val key get() = key(peer.id, batch.id)
+        @Volatile var decision = Decision.PENDING
+        /** The user cancelled it here (vs the sender stopping it). */
+        @Volatile var cancelledHere = false
+        @Volatile var stopReason: String? = null
+        /** Offered top-level folder → the unique folder it's saved under ("Photos" → "Photos (1)"). */
+        val folders = ConcurrentHashMap<String, String>()
+        /** File key (path or name) → saved OK. Connection drops aren't recorded: the sender retries those. */
+        val results = ConcurrentHashMap<String, Boolean>()
+        @Volatile var bytesDone = 0L
+        @Volatile var started = false
+        @Volatile var finished = false
+        var forget: Job? = null
+
+        /** Where to point "open": the batch folder if there's exactly one, else Downloads. */
+        val savedTo: String
+            get() = folders.values.singleOrNull()?.let { DownloadsWriter.relativePath(listOf(it)) }
+                ?: DownloadsWriter.relativePath(emptyList())
+
+        companion object {
+            fun key(peerId: String, id: UUID) = "$peerId:$id"
+        }
+    }
+
     private class Incoming(
         val peer: Peer,
         val streamId: UUID,
@@ -108,6 +175,8 @@ class FilesPlugin : Plugin {
         val mime: String,
         val writer: DownloadsWriter,
         val notificationId: Int,
+        val batch: InBatch?,
+        val fileKey: String,
     ) {
         val digest: MessageDigest = MessageDigest.getInstance("SHA-256")
         /** Decouples disk writes from the socket thread; full queue = TCP backpressure. */
@@ -120,10 +189,20 @@ class FilesPlugin : Plugin {
         var lastProgressAt = 0L
     }
 
-    private data class PendingOffer(val peer: Peer, val streamId: UUID, val name: String, val size: Long, val mime: String, val notificationId: Int)
+    private data class PendingOffer(
+        val peer: Peer,
+        val streamId: UUID,
+        val name: String,
+        val size: Long,
+        val mime: String,
+        val notificationId: Int,
+        val batch: InBatch? = null,
+        val path: String? = null,
+    )
 
     private val incoming = ConcurrentHashMap<String, Incoming>()
     private val pendingOffers = ConcurrentHashMap<UUID, PendingOffer>()
+    private val inBatches = ConcurrentHashMap<String, InBatch>()
 
     override fun onAttach(host: PluginHost) {
         this.host = host
@@ -134,6 +213,8 @@ class FilesPlugin : Plugin {
     override fun onDetach() {
         outQueues.keys.toList().forEach(::dropOutgoing)
         incoming.values.toList().forEach { abortIncoming(it, notify = false) }
+        inBatches.values.toList().forEach { finalizeBatch(it) }
+        inBatches.clear()
         scope?.cancel()
         scope = null
         host = null
@@ -170,40 +251,135 @@ class FilesPlugin : Plugin {
             pendingOffers.values.any { it.peer.id == peerId }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun Channel<Outgoing>.isEmptyCompat() = isEmpty
+    private fun Channel<OutJob>.isEmptyCompat() = isEmpty
 
     // ======================= sending =======================
 
-    /** Opens every URI right away (while our grant is fresh), then queues them to all connected peers. */
-    fun sendUris(uris: List<Uri>) {
+    /**
+     * Sends shared or picked files to [peerId] (or the first connected Mac). Opens every URI right
+     * away, while our grant is fresh. More than one file becomes one batch.
+     */
+    fun sendUris(uris: List<Uri>, peerId: String? = null) {
         val h = host ?: return
         val s = scope ?: return
         if (uris.isEmpty()) return
         val context = h.context
+        val t = newOutTransfer(context, peerId, label = context.resources.getQuantityString(R.plurals.files_count, uris.size, uris.size))
         s.launch {
-            val opened = uris.mapNotNull { uri ->
-                runCatching { open(context, uri) }.onFailure { Log.w(TAG, "can't open shared file", it) }.getOrNull()
+            val sources = uris.mapNotNull { uri ->
+                runCatching { open(context, uri) to uri }.onFailure { Log.w(TAG, "can't open shared file", it) }.getOrNull()
             }
-            if (opened.isEmpty()) {
-                h.notify(context.getString(R.string.files_send_failed), context.getString(R.string.files_cant_read))
+            if (sources.isEmpty()) {
+                abandon(context, t, context.getString(R.string.files_send_failed), context.getString(R.string.files_cant_read))
                 return@launch
             }
-            // The service may have only just started, or the link may be dozing: reconnect and wait.
-            val peers = context.app.engine.awaitPeers(ID, timeoutMs = 20_000)
-            if (peers.isNullOrEmpty()) {
-                opened.forEach { it.close() }
-                h.notify(context.getString(R.string.files_send_failed), context.getString(R.string.not_connected))
-                return@launch
+            // A file manager sharing a folder sends its files loose; put the tree back where the URIs show it.
+            val tree = BatchPaths.sharedTree(sources.map { (_, uri) -> SharedFolders.of(context, uri) })
+            val opened = if (tree == null) {
+                sources.map { it.first }
+            } else {
+                sources.mapIndexed { i, (item, _) -> item.withPath(tree.path(i, item.name)) }
             }
-            peers.forEachIndexed { i, peer ->
-                opened.forEach { item ->
-                    // First peer gets the descriptor we opened eagerly; others get a duplicate.
-                    // Reads are positional (pread), so duplicates sharing one file offset is fine.
-                    val copy = if (i == 0) item else Outgoing(item.name, item.size, item.mime, item.pfd.dup())
-                    queueFor(peer).channel.trySend(copy).onFailure { copy.close() }
-                }
+            val batch = if (opened.size > 1) {
+                Batch(UUID.randomUUID(), tree?.root ?: BatchPaths.itemsLabel(opened.size), opened.size, opened.sumOf { it.size })
+            } else {
+                null
             }
+            enqueue(context, OutJob(t, opened, batch), peerId)
         }
+    }
+
+    /** Sends a folder picked with ACTION_OPEN_DOCUMENT_TREE (we hold a persisted read grant, released afterwards). */
+    fun sendFolder(treeUri: Uri, peerId: String? = null) {
+        val h = host ?: return
+        val s = scope ?: return
+        val context = h.context
+        val t = newOutTransfer(context, peerId, label = context.getString(R.string.files_preparing_folder))
+        s.launch {
+            val contents = try {
+                FolderWalker.walk(context, treeUri)
+            } catch (_: TooManyFilesException) {
+                releaseTree(context, treeUri)
+                abandon(context, t, context.getString(R.string.files_send_failed), context.getString(R.string.files_folder_too_many, Batch.MAX_FILES))
+                return@launch
+            } catch (e: Exception) {
+                Log.w(TAG, "can't read folder", e)
+                releaseTree(context, treeUri)
+                abandon(context, t, context.getString(R.string.files_send_failed), context.getString(R.string.files_cant_read_folder))
+                return@launch
+            }
+            if (contents.files.isEmpty()) {
+                releaseTree(context, treeUri)
+                abandon(context, t, context.getString(R.string.files_send_failed), context.getString(R.string.files_folder_empty, contents.name))
+                return@launch
+            }
+            val items = contents.files.map { Outgoing(it.name, it.size, it.mime, path = it.path, uri = it.uri) }
+            val batch = Batch(UUID.randomUUID(), contents.name, items.size, contents.bytes)
+            enqueue(context, OutJob(t, items, batch, treeUri), peerId)
+        }
+    }
+
+    /** Registers the transfer at once, so the Transfers screen shows it while files are opened/counted. */
+    private fun newOutTransfer(context: Context, peerId: String?, label: String): OutTransfer {
+        val t = OutTransfer(UUID.randomUUID(), peerId.orEmpty(), Notifications.newId())
+        t.label = label
+        outTransfers[t.id] = t
+        val peerName = context.app.peers.peers.value.firstOrNull { it.id == peerId }?.name ?: "your Mac"
+        Transfers.progress(t.id, label, peerName, outgoing = true, total = 0, done = 0, waiting = context.getString(R.string.files_preparing))
+        return t
+    }
+
+    /** Ends a transfer that never got to the queue. */
+    private fun abandon(context: Context, t: OutTransfer, title: String, text: String) {
+        outTransfers.remove(t.id)
+        if (t.userCancelled) {
+            Transfers.settle(t.id, cancelled = true)
+            return
+        }
+        failed(context, t.id, title, text)
+    }
+
+    private suspend fun enqueue(context: Context, job: OutJob, peerId: String?) {
+        val t = job.t
+        t.label = job.batch?.name ?: job.items.first().name
+        t.total = job.bytes
+        t.files = job.batch?.files ?: 0
+        // The service may have only just started, or the link may be dozing: reconnect and wait.
+        val peer = awaitTarget(context, peerId)
+        if (peer == null || t.cancelled) {
+            closeJob(context, job)
+            if (peer == null) abandon(context, t, context.getString(R.string.files_send_failed), context.getString(R.string.not_connected))
+            else abandon(context, t, "", "")
+            return
+        }
+        t.peerId = peer.id
+        Transfers.progress(t.id, t.label, peer.name, outgoing = true, total = 0, done = 0, waiting = context.getString(R.string.files_queued), files = t.files)
+        queueFor(peer).channel.trySend(job).onFailure {
+            closeJob(context, job)
+            abandon(context, t, context.getString(R.string.files_send_failed), context.getString(R.string.not_connected))
+        }
+    }
+
+    private suspend fun awaitTarget(context: Context, peerId: String?): Peer? {
+        val engine = context.app.engine
+        if (peerId.isNullOrEmpty()) return engine.awaitPeers(ID, timeoutMs = 20_000).firstOrNull()
+        return withTimeoutOrNull(20_000) {
+            var found: Peer? = null
+            while (found == null) {
+                found = engine.awaitPeers(ID, timeoutMs = 10_000).firstOrNull { it.id == peerId }
+                if (found == null) delay(1_000)
+            }
+            found
+        }
+    }
+
+    private fun closeJob(context: Context, job: OutJob) {
+        job.items.forEach { it.close() }
+        job.treeUri?.let { releaseTree(context, it) }
+    }
+
+    private fun releaseTree(context: Context, treeUri: Uri) {
+        runCatching { context.contentResolver.releasePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     }
 
     private fun open(context: Context, uri: Uri): Outgoing {
@@ -221,13 +397,13 @@ class FilesPlugin : Plugin {
         val pfd = resolver.openFileDescriptor(uri, "r") ?: throw IOException("can't open")
         val size = pfd.statSize.takeIf { it >= 0 } ?: querySize
         if (size >= 0 && pfd.fileDescriptor.valid() && isSeekable(pfd)) {
-            return Outgoing(displayName, size, mime, pfd)
+            return Outgoing(displayName, size, mime, pfd = pfd)
         }
-        // Unknown size or a pipe: spool to cache so we can declare the size and reread for other peers.
+        // Unknown size or a pipe: spool to cache so we can declare the size.
         val dir = File(context.cacheDir, "outgoing").apply { mkdirs() }
         val spool = File(dir, UUID.randomUUID().toString())
         ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input -> spool.outputStream().use { input.copyTo(it, CHUNK) } }
-        return Outgoing(displayName, spool.length(), mime, ParcelFileDescriptor.open(spool, ParcelFileDescriptor.MODE_READ_ONLY), spool)
+        return Outgoing(displayName, spool.length(), mime, pfd = ParcelFileDescriptor.open(spool, ParcelFileDescriptor.MODE_READ_ONLY), spoolFile = spool)
     }
 
     private fun isSeekable(pfd: ParcelFileDescriptor): Boolean =
@@ -239,18 +415,16 @@ class FilesPlugin : Plugin {
     @Synchronized
     private fun queueFor(peer: Peer): OutQueue {
         outQueues[peer.id]?.let { return it }
-        val channel = Channel<Outgoing>(Channel.UNLIMITED)
+        val channel = Channel<OutJob>(Channel.UNLIMITED)
         val job = scope!!.launch {
-            for (item in channel) {
+            for (job in channel) {
                 try {
-                    // Big file: try the direct link first (falls back to the normal link on its own).
-                    if (item.size >= FastLanePlugin.THRESHOLD) fastLane()?.ensure(peer, item.size)
-                    transfer(peer, item)
+                    runJob(peer, job)
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.w(TAG, "send failed", e)
                 } finally {
-                    item.close()
+                    host?.context?.let { closeJob(it, job) }
                 }
                 // Queue drained: once nothing moves either way for a moment, hand the Mac back its Wi-Fi.
                 val lane = fastLane()?.takeIf { it.isActive(peer.id) }
@@ -271,7 +445,11 @@ class FilesPlugin : Plugin {
         val q = outQueues.remove(peerId) ?: return
         q.channel.close()
         q.job.cancel()
-        while (true) q.channel.tryReceive().getOrNull()?.close() ?: break
+        while (true) {
+            val job = q.channel.tryReceive().getOrNull() ?: break
+            host?.context?.let { closeJob(it, job) }
+            Transfers.settle(job.t.id, cancelled = true)
+        }
         outTransfers.values.filter { it.peerId == peerId }.forEach { t ->
             t.cancelled = true
             t.streamId?.let { replies[it]?.complete(Reply.Cancelled) }
@@ -279,41 +457,108 @@ class FilesPlugin : Plugin {
     }
 
     /**
-     * Sends one file, re-offering it (fresh streamId) if the link drops, up to [MAX_ATTEMPTS].
-     * The progress notification is always removed when this returns; outcomes get their own.
+     * Sends a job's files in order, then reports once. A batch stops early when the receiver
+     * declines, cancels or doesn't answer, or the link stays down; other failures skip that file.
      */
-    private suspend fun transfer(initialPeer: Peer, item: Outgoing) {
+    private suspend fun runJob(initialPeer: Peer, job: OutJob) {
         val h = host ?: return
         val context = h.context
-        val notificationId = Notifications.newId()
-        val t = OutTransfer(UUID.randomUUID(), initialPeer.id, notificationId)
-        outTransfers[t.id] = t
+        val t = job.t
         var peer = initialPeer
         try {
-            for (attempt in 0 until MAX_ATTEMPTS) {
-                if (attempt > 0) {
-                    progress(
-                        context, notificationId, t.id, context.getString(R.string.files_reconnecting, peer.name),
-                        item.name, item.size, 0, outgoing = true, peerName = peer.name, waiting = true,
-                    )
-                    peer = awaitPeer(context, t) ?: break
+            if (t.cancelled) return
+            // Big job (one big file, or a batch whose total is big): try the direct link first.
+            // It falls back to the normal link on its own.
+            if (job.bytes >= FastLanePlugin.THRESHOLD) fastLane()?.ensure(peer, job.bytes)
+            var sent = 0
+            var failedCount = 0
+            var lastReason: String? = null
+            var streamMs = 0L
+            for (item in job.items) {
+                if (t.cancelled) break
+                val (result, p) = sendFile(h, peer, item, t, job.batch)
+                peer = p
+                if (item.lazy) item.close() // folder files: free each descriptor as we go
+                t.filesDone++
+                t.bytesBefore += item.size
+                when (result) {
+                    is FileResult.Sent -> {
+                        sent++
+                        streamMs += result.elapsedMs
+                    }
+                    is FileResult.Failed -> {
+                        failedCount++
+                        lastReason = result.reason
+                        if (job.batch == null || result.stopsBatch) break
+                    }
+                    FileResult.Cancelled -> break
                 }
-                try {
-                    attemptOnce(h, peer, item, t, notificationId)
-                    return
-                } catch (_: PeerGone) {
-                    Log.i(TAG, "link lost during transfer, will retry")
-                }
-                if (t.cancelled) return
             }
-            if (!t.cancelled) {
-                failed(context, t.id, context.getString(R.string.files_send_failed_named, item.name), explain(context, "connection lost", initialPeer.name))
-            }
+            report(context, peer, job, sent, lastReason ?: t.remoteReason, streamMs)
         } finally {
-            Notifications.cancel(context, notificationId)
+            Notifications.cancel(context, t.notificationId)
             outTransfers.remove(t.id)
-            Transfers.settle(t.id, cancelled = t.cancelled)
+            Transfers.settle(t.id, cancelled = t.userCancelled)
         }
+    }
+
+    private fun report(context: Context, peer: Peer, job: OutJob, sent: Int, reason: String?, streamMs: Long) {
+        val t = job.t
+        val batch = job.batch
+        if (t.userCancelled) return // settled as cancelled; the user knows
+        val why = explain(context, reason ?: "connection lost", peer.name)
+        if (batch == null) {
+            val item = job.items.first()
+            if (sent == 1) {
+                Transfers.finish(t.id, Transfers.State.DONE)
+                Notifications.event(
+                    context,
+                    title = context.getString(R.string.files_sent, item.name),
+                    text = context.getString(R.string.files_sent_detail, peer.name, formatSize(item.size), formatSpeed(item.size, streamMs)),
+                    contentIntent = Transfers.openIntent(context, t.id),
+                )
+            } else {
+                failed(context, t.id, context.getString(R.string.files_send_failed_named, item.name), why)
+            }
+            return
+        }
+        when (sent) {
+            batch.files -> {
+                Transfers.finish(t.id, Transfers.State.DONE, filesDone = sent)
+                Notifications.event(
+                    context,
+                    title = context.getString(R.string.files_batch_sent, batch.name, peer.name),
+                    text = context.resources.getQuantityString(R.plurals.files_count, sent, sent) +
+                        " · " + formatSize(batch.bytes) + " · " + formatSpeed(batch.bytes, streamMs),
+                    contentIntent = Transfers.openIntent(context, t.id),
+                )
+            }
+            0 -> failed(context, t.id, context.getString(R.string.files_send_failed_named, batch.name), why)
+            else -> {
+                val title = context.getString(R.string.files_batch_sent_partial, sent, batch.files, peer.name)
+                Transfers.finish(t.id, Transfers.State.FAILED, "$title. $why", filesDone = sent)
+                Notifications.event(context, title, why, contentIntent = Transfers.openIntent(context, t.id))
+            }
+        }
+    }
+
+    /** Sends one file, re-offering it (fresh streamId) if the link drops, up to [MAX_ATTEMPTS]. */
+    private suspend fun sendFile(h: PluginHost, initialPeer: Peer, item: Outgoing, t: OutTransfer, batch: Batch?): Pair<FileResult, Peer> {
+        val context = h.context
+        var peer = initialPeer
+        for (attempt in 0 until MAX_ATTEMPTS) {
+            if (attempt > 0) {
+                progressOut(context, t, peer, sentInFile = 0, waiting = context.getString(R.string.files_reconnecting, peer.name))
+                peer = awaitPeer(context, t) ?: break
+            }
+            try {
+                return attemptOnce(h, peer, item, t, batch) to peer
+            } catch (_: PeerGone) {
+                Log.i(TAG, "link lost during transfer, will retry")
+            }
+            if (t.cancelled) return FileResult.Cancelled to peer
+        }
+        return (if (t.cancelled) FileResult.Cancelled else FileResult.Failed("connection lost", stopsBatch = true)) to peer
     }
 
     /** Waits for [t]'s peer to come back (nudging reconnects), or null on timeout/cancel. */
@@ -327,8 +572,15 @@ class FilesPlugin : Plugin {
     }
 
     /** One offer → accept → stream → done cycle. Throws [PeerGone] if the link drops. */
-    private suspend fun attemptOnce(h: PluginHost, peer: Peer, item: Outgoing, t: OutTransfer, notificationId: Int) {
+    private suspend fun attemptOnce(h: PluginHost, peer: Peer, item: Outgoing, t: OutTransfer, batch: Batch?): FileResult {
         val context = h.context
+        // Open before offering: a file that vanished from the folder is skipped without a stream.
+        val pfd = try {
+            item.open(context)
+        } catch (e: Exception) {
+            Log.w(TAG, "can't open file to send", e)
+            return FileResult.Failed("can't read file", stopsBatch = false)
+        }
         val streamId = UUID.randomUUID()
         val reply = CompletableDeferred<Reply>()
         replies[streamId] = reply
@@ -339,48 +591,48 @@ class FilesPlugin : Plugin {
                 .put("name", item.name)
                 .put("size", item.size)
                 .put("mime", item.mime)
+            item.path?.let { offer.put("path", it) }
+            batch?.let { offer.put("batch", it.toJson()) }
             if (!h.send(peer, "offer", offer)) throw PeerGone()
-            progress(
-                context, notificationId, t.id, context.getString(R.string.files_waiting, peer.name),
-                item.name, item.size, 0, outgoing = true, peerName = peer.name, waiting = true,
-            )
+            if (!t.accepted) progressOut(context, t, peer, sentInFile = 0, waiting = context.getString(R.string.files_waiting, peer.name))
 
             when (val r = withTimeoutOrNull(OFFER_TIMEOUT_MS) { reply.await() } ?: Reply.Rejected("no response")) {
-                is Reply.Rejected -> {
-                    failed(context, t.id, context.getString(R.string.files_send_failed_named, item.name), explain(context, r.reason, peer.name))
-                    return
-                }
-                Reply.Cancelled -> return
+                is Reply.Rejected -> return FileResult.Failed(r.reason, stopsBatch = stopsBatch(r.reason))
+                Reply.Cancelled -> return FileResult.Cancelled
                 Reply.Disconnected -> throw PeerGone()
                 Reply.Accepted -> Unit
             }
+            t.accepted = true
 
             locks?.acquire()
             try {
-                val (sha, elapsed) = stream(h, peer, streamId, t, item, notificationId)
+                val (sha, elapsed) = stream(h, peer, streamId, t, item, pfd)
                 if (!h.send(peer, "done", JSONObject().put("streamId", streamId.toString()).put("sha256", sha))) throw PeerGone()
                 recentlyDone[streamId] = item.name
                 scope?.launch { delay(60_000); recentlyDone.remove(streamId) }
-                Transfers.finish(t.id, Transfers.State.DONE)
-                Notifications.event(
-                    context,
-                    title = context.getString(R.string.files_sent, item.name),
-                    text = context.getString(R.string.files_sent_detail, peer.name, formatSize(item.size), formatSpeed(item.size, elapsed)),
-                    contentIntent = Transfers.openIntent(context, t.id),
-                )
+                return FileResult.Sent(elapsed)
             } finally {
                 locks?.release()
             }
         } catch (_: TransferCancelled) {
-        } catch (e: PeerGoneException) {
+            return FileResult.Cancelled
+        } catch (_: PeerGoneException) {
             throw PeerGone()
         } catch (e: IOException) {
             Log.w(TAG, "send failed", e)
             if (h.peers().none { it.id == peer.id }) throw PeerGone()
-            failed(context, t.id, context.getString(R.string.files_send_failed_named, item.name), explain(context, e.message.orEmpty(), peer.name))
+            // Tell the receiver this one file is off, so it isn't left waiting for chunks.
+            h.send(peer, "cancel", JSONObject().put("streamId", streamId.toString()).put("reason", "read failed"))
+            return FileResult.Failed(e.message.orEmpty(), stopsBatch = false)
         } finally {
             replies.remove(streamId)
         }
+    }
+
+    /** Reject reasons that stop the rest of a batch (agreed with the Mac). */
+    private fun stopsBatch(reason: String): Boolean {
+        val r = reason.lowercase()
+        return r == "declined" || r.startsWith("cancel") || r == "timed out" || r == "no response"
     }
 
     private class TransferCancelled : Exception()
@@ -393,7 +645,7 @@ class FilesPlugin : Plugin {
      * encrypts and enqueues; OkHttp's writer thread does the socket writes.
      * Returns (sha256 hex, elapsed ms).
      */
-    private suspend fun stream(h: PluginHost, peer: Peer, streamId: UUID, t: OutTransfer, item: Outgoing, notificationId: Int): Pair<String, Long> =
+    private suspend fun stream(h: PluginHost, peer: Peer, streamId: UUID, t: OutTransfer, item: Outgoing, pfd: ParcelFileDescriptor): Pair<String, Long> =
         coroutineScope {
             val context = h.context
             val digest = MessageDigest.getInstance("SHA-256")
@@ -402,7 +654,7 @@ class FilesPlugin : Plugin {
             val start = SystemClock.elapsedRealtime()
 
             launch(Dispatchers.IO) {
-                val file = FileInputStream(item.pfd.fileDescriptor).channel
+                val file = FileInputStream(pfd.fileDescriptor).channel
                 var pos = 0L
                 try {
                     while (true) {
@@ -435,11 +687,7 @@ class FilesPlugin : Plugin {
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastUi > PROGRESS_INTERVAL_MS) {
                     lastUi = now
-                    progress(
-                        context, notificationId, t.id,
-                        context.getString(R.string.files_sending_to, peer.name),
-                        item.name, item.size, sent, outgoing = true, peerName = peer.name,
-                    )
+                    progressOut(context, t, peer, sentInFile = sent)
                 }
             }
             if (sent != item.size) throw IOException("file changed while sending")
@@ -456,6 +704,14 @@ class FilesPlugin : Plugin {
         return bb.position()
     }
 
+    private fun progressOut(context: Context, t: OutTransfer, peer: Peer, sentInFile: Long, waiting: String? = null) {
+        progress(
+            context, t.notificationId, t.id, waiting ?: context.getString(R.string.files_sending_to, peer.name),
+            t.label, t.total, t.bytesBefore + sentInFile, outgoing = true, peerName = peer.name,
+            waiting = waiting != null || t.total <= 0, files = t.files, filesDone = t.filesDone,
+        )
+    }
+
     // ======================= receiving =======================
 
     private fun onOffer(peer: Peer, streamId: UUID, body: JSONObject) {
@@ -467,14 +723,53 @@ class FilesPlugin : Plugin {
         }
         val name = DownloadsWriter.sanitizeName(body.optString("name"))
         val mime = DownloadsWriter.guessMime(name, body.optString("mime"))
-        when (h.context.app.settings.fileAcceptMode.value) {
-            FileAcceptMode.AUTO -> scope?.launch { accept(peer, streamId, name, size, mime) }
-            FileAcceptMode.ASK -> ask(PendingOffer(peer, streamId, name, size, mime, Notifications.newId()))
+        val askMode = h.context.app.settings.fileAcceptMode.value == FileAcceptMode.ASK
+        val batch = Batch.parse(body.optJSONObject("batch"))
+        if (batch == null) {
+            if (askMode) ask(PendingOffer(peer, streamId, name, size, mime, Notifications.newId()))
+            else scope?.launch { accept(peer, streamId, name, size, mime) }
+            return
+        }
+        val path = body.optString("path").takeIf { body.has("path") && it.isNotBlank() }
+        val b = inBatches.getOrPut(InBatch.key(peer.id, batch.id)) { InBatch(peer, batch, Notifications.newId()) }
+        touch(b)
+        when (b.decision) {
+            Decision.DECLINED -> reject(peer, streamId, "declined")
+            Decision.CANCELLED -> reject(peer, streamId, "cancelled")
+            Decision.ACCEPTED -> scope?.launch { accept(peer, streamId, name, size, mime, b.notificationId, b, path) }
+            Decision.PENDING ->
+                if (askMode) {
+                    ask(PendingOffer(peer, streamId, name, size, mime, b.notificationId, b, path))
+                } else {
+                    b.decision = Decision.ACCEPTED
+                    scope?.launch { accept(peer, streamId, name, size, mime, b.notificationId, b, path) }
+                }
+        }
+    }
+
+    /** Restarts the batch's "forget" timer; when it fires, anything unfinished is reported. */
+    private fun touch(b: InBatch) {
+        b.forget?.cancel()
+        b.forget = scope?.launch {
+            delay(Batch.FORGET_MS)
+            if (incoming[b.peer.id]?.batch === b) return@launch // still receiving; the next offer re-arms it
+            finalizeBatch(b)
+            inBatches.remove(b.key, b)
         }
     }
 
     private fun reject(peer: Peer, streamId: UUID, reason: String) {
         host?.send(peer, "reject", JSONObject().put("streamId", streamId.toString()).put("reason", reason))
+    }
+
+    /** Folder components to save a batch file under; the top folder is made unique once per batch. */
+    private fun foldersFor(b: InBatch, path: String?): List<String> {
+        val folders = BatchPaths.folders(path)
+        if (folders.isEmpty()) return folders
+        val top = synchronized(b) {
+            b.folders.getOrPut(folders[0]) { BatchPaths.unique(folders[0], DownloadsWriter::existsInDownloads) }
+        }
+        return listOf(top) + folders.drop(1)
     }
 
     private fun accept(
@@ -484,17 +779,19 @@ class FilesPlugin : Plugin {
         size: Long,
         mime: String,
         notificationId: Int = Notifications.newId(),
+        batch: InBatch? = null,
+        path: String? = null,
     ) {
         val h = host ?: return
         val s = scope ?: return
         val writer = try {
-            DownloadsWriter.create(h.context, name, mime)
+            DownloadsWriter.create(h.context, name, mime, if (batch != null) foldersFor(batch, path) else emptyList())
         } catch (e: Exception) {
             Log.w(TAG, "can't create download", e)
-            Notifications.cancel(h.context, notificationId)
+            if (batch == null) Notifications.cancel(h.context, notificationId)
             return reject(peer, streamId, "storage unavailable")
         }
-        val inc = Incoming(peer, streamId, name, size, mime, writer, notificationId)
+        val inc = Incoming(peer, streamId, name, size, mime, writer, notificationId, batch, path ?: name)
         inc.writerJob = s.launch {
             try {
                 for (data in inc.disk) writer.write(data)
@@ -503,13 +800,25 @@ class FilesPlugin : Plugin {
             }
         }
         incoming[peer.id] = inc
+        batch?.started = true
         locks?.acquire()
         inc.startedAt = SystemClock.elapsedRealtime()
         h.send(peer, "accept", JSONObject().put("streamId", streamId.toString()))
-        progress(
-            h.context, inc.notificationId, streamId, h.context.getString(R.string.files_receiving_from, peer.name),
-            name, size, 0, outgoing = false, peerName = peer.name,
-        )
+        progressIn(h.context, inc)
+    }
+
+    private fun progressIn(context: Context, inc: Incoming, waiting: String? = null) {
+        val title = waiting ?: context.getString(R.string.files_receiving_from, inc.peer.name)
+        val b = inc.batch
+        if (b == null) {
+            progress(context, inc.notificationId, inc.streamId, title, inc.name, inc.size, inc.received, outgoing = false, peerName = inc.peer.name)
+        } else {
+            progress(
+                context, b.notificationId, b.batch.id, title, b.batch.name, b.batch.bytes, b.bytesDone + inc.received,
+                outgoing = false, peerName = inc.peer.name, waiting = waiting != null,
+                files = b.batch.files, filesDone = b.results.size,
+            )
+        }
     }
 
     private fun ask(offer: PendingOffer) {
@@ -523,12 +832,19 @@ class FilesPlugin : Plugin {
                 .putExtra(FileActionReceiver.EXTRA_STREAM, offer.streamId.toString()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val b = offer.batch?.batch
+        val (title, text) = if (b != null) {
+            context.getString(R.string.files_batch_offer_title, offer.peer.name, b.name) to
+                (context.resources.getQuantityString(R.plurals.files_count, b.files, b.files) + ", " + formatSize(b.bytes))
+        } else {
+            context.getString(R.string.files_offer_title, offer.peer.name) to "${offer.name} (${formatSize(offer.size)})"
+        }
         Notifications.post(
             context, offer.notificationId,
             NotificationCompat.Builder(context, Notifications.CHANNEL_EVENTS)
                 .setSmallIcon(R.drawable.ic_stat_clipsync)
-                .setContentTitle(context.getString(R.string.files_offer_title, offer.peer.name))
-                .setContentText("${offer.name} (${formatSize(offer.size)})")
+                .setContentTitle(title)
+                .setContentText(text)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(Notifications.openAppIntent(context))
                 .addAction(0, context.getString(R.string.files_accept), action(true))
@@ -538,38 +854,53 @@ class FilesPlugin : Plugin {
         )
         scope?.launch {
             delay(OFFER_TIMEOUT_MS)
-            if (pendingOffers.remove(offer.streamId) != null) reject(offer.peer, offer.streamId, "timed out")
+            if (pendingOffers.remove(offer.streamId) != null) {
+                // Nobody answered: a batch counts as declined, so its later offers don't ask again.
+                offer.batch?.decision = Decision.DECLINED
+                reject(offer.peer, offer.streamId, "timed out")
+            }
         }
     }
 
-    /** From the "ask" notification. */
     /**
      * Accept/Decline from the notification. The notification changes first (optimistically), so the
      * tap feels instant; creating the file in Downloads and replying to the Mac happen after.
+     * For a batch the answer covers every file in it.
      */
     fun respondToOffer(streamId: UUID, accept: Boolean) {
         val offer = pendingOffers.remove(streamId) ?: return
         val h = host ?: return
         val s = scope ?: return
+        offer.batch?.decision = if (accept) Decision.ACCEPTED else Decision.DECLINED
         if (accept) {
             // Same notification id: the request turns into the progress notification without flicker.
-            progress(
-                h.context, offer.notificationId, streamId,
-                h.context.getString(R.string.files_receiving_from, offer.peer.name), offer.name, offer.size, 0,
-                outgoing = false, peerName = offer.peer.name, waiting = true,
-            )
-            s.launch { accept(offer.peer, streamId, offer.name, offer.size, offer.mime, offer.notificationId) }
+            val b = offer.batch
+            if (b == null) {
+                progress(
+                    h.context, offer.notificationId, streamId,
+                    h.context.getString(R.string.files_receiving_from, offer.peer.name), offer.name, offer.size, 0,
+                    outgoing = false, peerName = offer.peer.name, waiting = true,
+                )
+            } else {
+                progress(
+                    h.context, b.notificationId, b.batch.id,
+                    h.context.getString(R.string.files_receiving_from, offer.peer.name), b.batch.name, b.batch.bytes, 0,
+                    outgoing = false, peerName = offer.peer.name, waiting = true, files = b.batch.files,
+                )
+            }
+            s.launch { accept(offer.peer, streamId, offer.name, offer.size, offer.mime, offer.notificationId, offer.batch, offer.path) }
         } else {
             Notifications.cancel(h.context, offer.notificationId)
             s.launch { reject(offer.peer, streamId, "declined") }
         }
     }
 
-    /** From the progress notification's Cancel action. */
-    fun cancelTransfer(streamId: UUID) {
-        Transfers.finish(streamId, Transfers.State.CANCELLED) // optimistic
+    /** Cancel from a notification or the Transfers screen. [id] is a transfer, stream or batch id. */
+    fun cancelTransfer(id: UUID) {
+        // Optimistic. For an outgoing batch, count what's really done (progress ticks lag up to 1 s).
+        Transfers.finish(id, Transfers.State.CANCELLED, filesDone = outTransfers[id]?.filesDone)
         val h = host ?: return
-        outTransfers[streamId]?.let { t -> // the outgoing notification carries the transfer id
+        outTransfers[id]?.let { t -> // outgoing: the transfer id; cancels the current file and drops the rest
             t.cancelled = true
             Notifications.cancel(h.context, t.notificationId) // optimistic: gone the moment it's tapped
             t.streamId?.let { sid ->
@@ -580,8 +911,19 @@ class FilesPlugin : Plugin {
             }
             return
         }
-        incoming.values.firstOrNull { it.streamId == streamId }?.let { inc ->
-            h.send(inc.peer, "cancel", JSONObject().put("streamId", streamId.toString()).put("reason", "cancelled by user"))
+        inBatches.values.firstOrNull { it.batch.id == id && !it.finished }?.let { b ->
+            // Incoming batch: cancel the current file, and reject the rest with "cancelled".
+            b.decision = Decision.CANCELLED
+            b.cancelledHere = true
+            incoming[b.peer.id]?.takeIf { it.batch === b }?.let { inc ->
+                h.send(inc.peer, "cancel", JSONObject().put("streamId", inc.streamId.toString()).put("reason", "cancelled by user"))
+                abortIncoming(inc, notify = false)
+            }
+            finalizeBatch(b)
+            return
+        }
+        incoming.values.firstOrNull { it.streamId == id }?.let { inc ->
+            h.send(inc.peer, "cancel", JSONObject().put("streamId", id.toString()).put("reason", "cancelled by user"))
             abortIncoming(inc, notify = false)
         }
     }
@@ -598,7 +940,8 @@ class FilesPlugin : Plugin {
         if (problem != null) {
             Log.w(TAG, "cancelling incoming ${inc.streamId}: $problem")
             host?.send(peer, "cancel", JSONObject().put("streamId", streamId.toString()).put("reason", problem))
-            abortIncoming(inc, notify = true, reason = problem)
+            // Our cancel stops the sender's batch, so report it now rather than when it's forgotten.
+            abortIncoming(inc, notify = true, reason = problem, endsBatch = true)
             return
         }
         inc.nextSeq++
@@ -608,12 +951,7 @@ class FilesPlugin : Plugin {
         val now = SystemClock.elapsedRealtime()
         if (now - inc.lastProgressAt > PROGRESS_INTERVAL_MS) {
             inc.lastProgressAt = now
-            host?.context?.let { c ->
-                progress(
-                    c, inc.notificationId, streamId, c.getString(R.string.files_receiving_from, peer.name),
-                    inc.name, inc.size, inc.received, outgoing = false, peerName = peer.name,
-                )
-            }
+            host?.context?.let { progressIn(it, inc) }
         }
     }
 
@@ -627,17 +965,17 @@ class FilesPlugin : Plugin {
             inc.disk.close()
             inc.writerJob?.join()
             val context = inc.writer.context
-            Notifications.cancel(context, inc.notificationId)
+            val b = inc.batch
+            if (b == null) Notifications.cancel(context, inc.notificationId)
+            fun fail(reason: String) {
+                inc.writer.abort()
+                if (b != null) return batchFileDone(b, inc, ok = false, reason = reason)
+                failed(context, inc.streamId, context.getString(R.string.files_receive_failed_named, inc.name), explain(context, reason, peer.name))
+            }
             try {
-                if (!ok || inc.writeError != null) {
-                    inc.writer.abort()
-                    failed(
-                        context, inc.streamId, context.getString(R.string.files_receive_failed_named, inc.name),
-                        explain(context, if (inc.writeError != null) "write failed" else "verification failed", peer.name),
-                    )
-                    return@launch
-                }
+                if (!ok || inc.writeError != null) return@launch fail(if (inc.writeError != null) "write failed" else "verification failed")
                 inc.writer.commit()
+                if (b != null) return@launch batchFileDone(b, inc, ok = true)
                 val open = PendingIntent.getActivity(
                     context, inc.notificationId,
                     Intent(Intent.ACTION_VIEW).setDataAndType(inc.writer.uri, inc.mime)
@@ -652,31 +990,91 @@ class FilesPlugin : Plugin {
                     contentIntent = open,
                 )
             } catch (e: Exception) {
-                inc.writer.abort()
                 Log.w(TAG, "saving incoming ${inc.streamId} failed", e)
-                failed(context, inc.streamId, context.getString(R.string.files_receive_failed_named, inc.name), explain(context, "write failed", peer.name))
+                fail("write failed")
             } finally {
                 locks?.release()
             }
         }
     }
 
-    private fun onRemoteCancel(peer: Peer, streamId: UUID, reason: String) {
-        recentlyDone.remove(streamId)?.let { name ->
-            host?.context?.let { c ->
-                Transfers.get(streamId)?.let { Transfers.finish(it.id, Transfers.State.FAILED, explain(c, reason, peer.name)) }
-                Notifications.event(c, c.getString(R.string.files_send_failed_named, name), explain(c, reason, peer.name))
+    /** One file of a batch is handled. The batch is reported once every file is. */
+    private fun batchFileDone(b: InBatch, inc: Incoming, ok: Boolean, reason: String? = null) {
+        if (b.results[inc.fileKey] != true) b.results[inc.fileKey] = ok
+        b.bytesDone += inc.size
+        if (!ok && reason != null) b.stopReason = reason
+        val context = host?.context ?: return
+        if (b.results.size >= b.batch.files) {
+            finalizeBatch(b)
+        } else if (!b.finished) {
+            progress(
+                context, b.notificationId, b.batch.id, context.getString(R.string.files_receiving_from, b.peer.name),
+                b.batch.name, b.batch.bytes, b.bytesDone, outgoing = false, peerName = b.peer.name,
+                files = b.batch.files, filesDone = b.results.size,
+            )
+        }
+    }
+
+    /** Reports a batch once: one notification for the whole thing. Safe to call more than once. */
+    private fun finalizeBatch(b: InBatch) {
+        synchronized(b) {
+            if (b.finished) return
+            b.finished = true
+        }
+        val context = host?.context ?: return
+        Notifications.cancel(context, b.notificationId)
+        if (!b.started) return
+        val ok = b.results.values.count { it }
+        val total = b.batch.files
+        val id = b.batch.id
+        val open = PendingIntent.getActivity(context, b.notificationId, FolderOpener.intent(context, b.savedTo), PendingIntent.FLAG_IMMUTABLE)
+        when {
+            b.cancelledHere -> Transfers.finish(id, Transfers.State.CANCELLED, filesDone = ok, folder = b.savedTo)
+            ok == total -> {
+                Transfers.finish(id, Transfers.State.DONE, filesDone = ok, folder = b.savedTo)
+                Notifications.event(
+                    context,
+                    context.resources.getQuantityString(R.plurals.files_batch_received, total, total, b.peer.name),
+                    b.batch.name + " · " + formatSize(b.batch.bytes),
+                    contentIntent = open,
+                )
+            }
+            ok == 0 -> failed(
+                context, id, context.getString(R.string.files_receive_failed_named, b.batch.name),
+                explain(context, b.stopReason ?: "connection lost", b.peer.name),
+            )
+            else -> {
+                val title = context.getString(R.string.files_batch_received_partial, ok, total)
+                val why = explain(context, b.stopReason ?: "connection lost", b.peer.name)
+                Transfers.finish(id, Transfers.State.FAILED, "$title. $why", filesDone = ok, folder = b.savedTo)
+                Notifications.event(context, title, context.getString(R.string.files_batch_received_partial_detail, b.batch.name, b.peer.name), contentIntent = open)
             }
         }
+    }
+
+    private fun onRemoteCancel(peer: Peer, streamId: UUID, reason: String) {
+        recentlyDone.remove(streamId)?.let { name ->
+            host?.context?.let { c -> Notifications.event(c, c.getString(R.string.files_send_failed_named, name), explain(c, reason, peer.name)) }
+        }
         outTransfers.values.firstOrNull { it.streamId == streamId && it.peerId == peer.id }?.let { t ->
+            // The receiver's cancel stops this file and, for a batch, the rest of it.
+            t.remoteReason = reason.ifBlank { "cancelled" }
             t.cancelled = true
             replies[streamId]?.complete(Reply.Cancelled)
         }
-        incoming[peer.id]?.takeIf { it.streamId == streamId }?.let { abortIncoming(it, notify = true, reason = reason.ifBlank { "cancelled" }) }
+        incoming[peer.id]?.takeIf { it.streamId == streamId }?.let {
+            // A sender cancels a whole batch with a "cancel…" reason; anything else ends just that file.
+            val r = reason.ifBlank { "cancelled" }
+            abortIncoming(it, notify = true, reason = r, endsBatch = r.lowercase().startsWith("cancel"))
+        }
         pendingOffers.remove(streamId)?.let { o -> host?.context?.let { Notifications.cancel(it, o.notificationId) } }
     }
 
-    private fun abortIncoming(inc: Incoming, notify: Boolean, reason: String = "") {
+    /**
+     * Drops an incoming file. [notify] false means the user cancelled it here. For a batch file,
+     * [endsBatch] reports the batch now; a dropped connection waits for the sender to retry.
+     */
+    private fun abortIncoming(inc: Incoming, notify: Boolean, reason: String = "", endsBatch: Boolean = false) {
         if (!incoming.remove(inc.peer.id, inc)) return
         inc.disk.close()
         inc.writerJob?.cancel()
@@ -686,13 +1084,34 @@ class FilesPlugin : Plugin {
             locks?.release()
         }
         if (s != null) s.launch { inc.writerJob?.join(); cleanup() } else cleanup()
-        host?.context?.let { c ->
-            Notifications.cancel(c, inc.notificationId)
-            if (notify) {
-                failed(c, inc.streamId, c.getString(R.string.files_receive_failed_named, inc.name), explain(c, reason, inc.peer.name))
-            } else {
-                Transfers.finish(inc.streamId, Transfers.State.CANCELLED)
+        val c = host?.context ?: return
+        val b = inc.batch
+        if (b != null) {
+            when {
+                !notify -> {
+                    b.decision = Decision.CANCELLED
+                    b.cancelledHere = true
+                    finalizeBatch(b)
+                }
+                reason == "connection lost" -> {
+                    Notifications.cancel(c, b.notificationId)
+                    progressIn(c, inc.also { it.received = 0 }, waiting = c.getString(R.string.files_waiting_for_peer, b.peer.name))
+                }
+                else -> {
+                    batchFileDone(b, inc, ok = false, reason = reason)
+                    if (endsBatch) {
+                        b.decision = Decision.CANCELLED
+                        finalizeBatch(b)
+                    }
+                }
             }
+            return
+        }
+        Notifications.cancel(c, inc.notificationId)
+        if (notify) {
+            failed(c, inc.streamId, c.getString(R.string.files_receive_failed_named, inc.name), explain(c, reason, inc.peer.name))
+        } else {
+            Transfers.finish(inc.streamId, Transfers.State.CANCELLED)
         }
     }
 
@@ -714,6 +1133,7 @@ class FilesPlugin : Plugin {
             "no response" in r || "timed out" in r || "timeout" in r -> R.string.files_reason_no_answer
             "space" in r || "storage" in r || "disk" in r || "full" in r -> R.string.files_reason_no_space
             "write" in r || "save" in r -> R.string.files_reason_save_failed
+            "read" in r -> R.string.files_reason_read_failed
             "seq" in r || "checksum" in r || "verif" in r || "sha" in r || "more data" in r || "changed" in r ->
                 R.string.files_reason_damaged
             "connection" in r || "disconnect" in r || "closed" in r -> R.string.files_reason_connection
@@ -725,7 +1145,7 @@ class FilesPlugin : Plugin {
     private fun progress(
         context: Context,
         id: Int,
-        streamId: UUID,
+        transferId: UUID,
         title: String,
         name: String,
         total: Long,
@@ -733,32 +1153,37 @@ class FilesPlugin : Plugin {
         outgoing: Boolean,
         peerName: String,
         waiting: Boolean = total <= 0,
+        files: Int = 0,
+        filesDone: Int = 0,
     ) {
-        val info = Transfers.progress(streamId, name, peerName, outgoing, total, done, waiting = if (waiting) title else null)
-        val text = if (info.state == Transfers.State.RUNNING) {
-            "$name · ${info.percent}% · ${formatRate(info.bytesPerSecond)}"
-        } else {
-            name
+        val info = Transfers.progress(transferId, name, peerName, outgoing, total, done, waiting = if (waiting) title else null, files = files, filesDone = filesDone)
+        val parts = buildList {
+            add(name)
+            if (files > 0) add(context.getString(R.string.files_n_of_m, (filesDone + 1).coerceAtMost(files), files))
+            if (info.state == Transfers.State.RUNNING) {
+                add("${info.percent}%")
+                add(formatRate(info.bytesPerSecond))
+            }
         }
         val cancel = PendingIntent.getBroadcast(
             context, id,
             Intent(context, FileActionReceiver::class.java).addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
                 .setAction(FileActionReceiver.ACTION_CANCEL)
-                .putExtra(FileActionReceiver.EXTRA_STREAM, streamId.toString()),
+                .putExtra(FileActionReceiver.EXTRA_STREAM, transferId.toString()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val builder = NotificationCompat.Builder(context, Notifications.CHANNEL_TRANSFERS)
             .setSmallIcon(R.drawable.ic_stat_clipsync)
             .setContentTitle(title)
-            .setContentText(text)
+            .setContentText(parts.joinToString(" · "))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .setContentIntent(Transfers.openIntent(context, streamId))
+            .setContentIntent(Transfers.openIntent(context, transferId))
             .addAction(0, context.getString(R.string.cancel), cancel)
-        if (total <= 0) builder.setProgress(0, 0, true)
-        else builder.setProgress(1000, ((done * 1000) / total).toInt(), false)
+        if (total <= 0 || waiting) builder.setProgress(0, 0, true)
+        else builder.setProgress(1000, ((done * 1000) / total).toInt().coerceIn(0, 1000), false)
         Notifications.post(context, id, builder.build())
     }
 

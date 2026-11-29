@@ -1,5 +1,7 @@
 package dev.clipsync.ui
 
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -87,7 +89,8 @@ fun SettingsScreen(modifier: Modifier) {
 
     Scaffold(modifier = modifier, topBar = { TopAppBar(title = { Text("Settings") }) }) { inner ->
         Column(
-            Modifier.padding(inner).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            // imePadding: shrink above the keyboard so the field being typed in scrolls into view.
+            Modifier.padding(inner).consumeWindowInsets(inner).imePadding().fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Section("This device") {

@@ -1,5 +1,6 @@
 package dev.clipsync.ui
 
+import androidx.compose.ui.text.style.TextAlign
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -53,6 +54,7 @@ import dev.clipsync.app
 import dev.clipsync.plugins.files.FilesPlugin
 import dev.clipsync.plugins.files.FilesPlugin.Companion.formatRate
 import dev.clipsync.plugins.files.FilesPlugin.Companion.formatSize
+import dev.clipsync.plugins.files.FolderOpener
 import dev.clipsync.plugins.files.Transfers
 import java.util.UUID
 
@@ -65,6 +67,12 @@ fun TransfersScreen(highlight: UUID?, onClose: () -> Unit) {
     LaunchedEffect(highlight, list.size) {
         val i = list.indexOfFirst { it.id == highlight }
         if (i >= 0) listState.animateScrollToItem(i)
+    }
+    // The list is newest-first, and a lazy list keeps its first visible row in place, so a new
+    // transfer would appear above the screen. If the user is at the top, keep them there.
+    val newest = list.firstOrNull()?.id
+    LaunchedEffect(newest) {
+        if (newest != null && newest != highlight && listState.firstVisibleItemIndex <= 1) listState.scrollToItem(0)
     }
     Scaffold(
         topBar = {
@@ -87,6 +95,7 @@ fun TransfersScreen(highlight: UUID?, onClose: () -> Unit) {
                     Text(
                         "Share a file to ClipSync, or send one from your Mac. Its progress shows up here.",
                         style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -128,7 +137,9 @@ private fun TransferCard(t: Transfers.Info, highlighted: Boolean) {
                 Column(Modifier.weight(1f)) {
                     Text(t.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     Text(
-                        (if (t.outgoing) "To " else "From ") + t.peerName + " · " + formatSize(t.total),
+                        (if (t.outgoing) "To " else "From ") + t.peerName +
+                            (if (t.isBatch) " · ${t.files} files" else "") +
+                            (if (t.total > 0) " · " + formatSize(t.total) else ""),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -146,6 +157,7 @@ private fun TransferCard(t: Transfers.Info, highlighted: Boolean) {
                     Spacer(Modifier.size(8.dp))
                     Text(
                         listOfNotNull(
+                            t.takeIf { it.isBatch }?.let { "${(it.filesDone + 1).coerceAtMost(it.files)} of ${it.files}" },
                             "${t.percent}%",
                             "${formatSize(t.done)} of ${formatSize(t.total)}",
                             formatRate(t.bytesPerSecond),
@@ -155,18 +167,29 @@ private fun TransferCard(t: Transfers.Info, highlighted: Boolean) {
                     )
                 }
                 Transfers.State.DONE -> Text(
-                    "Done · average ${formatRate(t.bytesPerSecond)}" + if (!t.outgoing) " · Saved to Downloads" else "",
+                    "Done · average ${formatRate(t.bytesPerSecond)}" + if (!t.outgoing) " · Saved to ${savedIn(t)}" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.primary,
                 )
                 Transfers.State.FAILED -> Text(t.detail ?: "Didn't finish.", style = MaterialTheme.typography.bodySmall, color = colors.error)
-                Transfers.State.CANCELLED -> Text("Cancelled", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Transfers.State.CANCELLED -> Text(
+                    "Cancelled" + if (t.isBatch && t.filesDone > 0) " · ${t.filesDone} of ${t.files} files " + (if (t.outgoing) "sent" else "received") else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
             }
             if (t.active) {
                 OutlinedButton(
                     onClick = { context.app.registry.get<FilesPlugin>().cancelTransfer(t.id) },
                     modifier = Modifier.padding(top = 8.dp),
                 ) { Text("Cancel") }
+            } else if (!t.outgoing && t.isBatch && t.filesDone > 0) {
+                FilledTonalButton(
+                    onClick = {
+                        if (!FolderOpener.open(context, t.folder)) Toast.makeText(context, "No app can show this folder", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.padding(top = 8.dp),
+                ) { Text("Open folder") }
             } else if (t.state == Transfers.State.DONE && t.fileUri != null) {
                 FilledTonalButton(
                     onClick = {
@@ -183,6 +206,10 @@ private fun TransferCard(t: Transfers.Info, highlighted: Boolean) {
         }
     }
 }
+
+/** "Download/Photos (1)" → "Downloads/Photos (1)". */
+private fun savedIn(t: Transfers.Info): String =
+    "Downloads" + (t.folder?.substringAfter('/', "")?.takeIf { it.isNotEmpty() }?.let { "/$it" } ?: "")
 
 private fun timeLeft(seconds: Long): String = when {
     seconds < 60 -> "${seconds.coerceAtLeast(1)} s left"

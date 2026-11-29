@@ -34,7 +34,13 @@ object Transfers {
         val startedAt: Long = SystemClock.elapsedRealtime(),
         val fileUri: Uri? = null,
         val mime: String? = null,
+        /** Batches only (a folder or several files): file count, and files handled so far. 0 for a single file. */
+        val files: Int = 0,
+        val filesDone: Int = 0,
+        /** Received batches: where they were saved, e.g. "Download/Photos (1)"; "Download" for loose files. */
+        val folder: String? = null,
     ) {
+        val isBatch get() = files > 0
         val active get() = state == State.WAITING || state == State.RUNNING
         val fraction get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
         val percent get() = (fraction * 100).toInt()
@@ -48,7 +54,17 @@ object Transfers {
     fun get(id: UUID) = _list.value.firstOrNull { it.id == id }
 
     /** Waiting (total ≤ 0 or [waiting] set) or running with [done] of [total] bytes. */
-    fun progress(id: UUID, name: String, peerName: String, outgoing: Boolean, total: Long, done: Long, waiting: String? = null): Info {
+    fun progress(
+        id: UUID,
+        name: String,
+        peerName: String,
+        outgoing: Boolean,
+        total: Long,
+        done: Long,
+        waiting: String? = null,
+        files: Int = 0,
+        filesDone: Int = 0,
+    ): Info {
         val now = SystemClock.elapsedRealtime()
         var result: Info? = null
         _list.update { list ->
@@ -62,6 +78,7 @@ object Transfers {
             val info = Info(
                 id, name, peerName, outgoing, total, done, bps,
                 if (running) State.RUNNING else State.WAITING, waiting, startedAt, old?.fileUri, old?.mime,
+                files, filesDone, old?.folder,
             )
             result = info
             upsert(list, info)
@@ -69,14 +86,28 @@ object Transfers {
         return result!!
     }
 
-    fun finish(id: UUID, state: State, detail: String? = null, fileUri: Uri? = null, mime: String? = null) {
+    fun finish(
+        id: UUID,
+        state: State,
+        detail: String? = null,
+        fileUri: Uri? = null,
+        mime: String? = null,
+        filesDone: Int? = null,
+        folder: String? = null,
+    ) {
         _list.update { list ->
             val old = list.firstOrNull { it.id == id } ?: return@update list
             if (!old.active) return@update list // first outcome wins (e.g. cancelled before a late failure)
             val now = SystemClock.elapsedRealtime()
             val done = if (state == State.DONE) old.total else old.done
             val bps = if (state == State.DONE) done * 1000 / (now - old.startedAt).coerceAtLeast(1) else old.bytesPerSecond
-            upsert(list, old.copy(state = state, detail = detail, done = done, bytesPerSecond = bps, fileUri = fileUri, mime = mime))
+            upsert(
+                list,
+                old.copy(
+                    state = state, detail = detail, done = done, bytesPerSecond = bps, fileUri = fileUri, mime = mime,
+                    filesDone = filesDone ?: old.filesDone, folder = folder ?: old.folder,
+                ),
+            )
         }
     }
 

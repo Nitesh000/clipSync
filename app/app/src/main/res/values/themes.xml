@@ -19,9 +19,18 @@
     </style>
 
     <!-- For activities that relay a share intent. -->
-    <style name="Theme.ClipSync.Invisible" parent="android:Theme.Translucent.NoTitleBar">
-        <item name="android:windowAnimationStyle">@null</item>
-        <item name="android:windowNoDisplay">false</item>
+    <!--
+        The "Send to" sheet over whatever app shared into ClipSync. Material-based so the window
+        draws transparent system bars; the old Theme.Translucent base leaves a black status bar.
+    -->
+    <style name="Theme.ClipSync.Sheet" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowContentOverlay">@null</item>
     </style>
 </resources>

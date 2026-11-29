@@ -24,8 +24,8 @@ android {
         minSdk = 29
         // Google Play requires targeting the API level released in the previous year.
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
