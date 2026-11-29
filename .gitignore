@@ -18,3 +18,6 @@ keystore.properties
 .env.*
 
 # Per-project ignores live in mac/.gitignore and app/.gitignore
+
+# Play Store publishing notes (private)
+playstore/
