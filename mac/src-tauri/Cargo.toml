@@ -1,6 +1,6 @@
 [package]
 name = "clipsync"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Share clipboard and files with paired devices on the same Wi-Fi"
 default-run = "clipsync-app"
@@ -25,6 +25,7 @@ app = [
   "dep:tauri-plugin-dialog",
   "dep:qrcode",
   "dep:mac-notification-sys",
+  "dep:objc2-app-kit",
 ]
 clipboard = ["dep:objc2-app-kit"]
 files = []
@@ -42,8 +43,12 @@ mac-notification-sys = { version = "0.6", optional = true }
 
 # macOS pasteboard
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSProcessInfo"] }
-objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSPasteboard"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSProcessInfo", "NSURL", "NSEnumerator"] }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = [
+  "std", "NSPasteboard",
+  # the app's "Choose…" panel (files and folders at once)
+  "NSOpenPanel", "NSSavePanel", "NSPanel", "NSWindow", "NSResponder", "NSApplication", "NSRunningApplication",
+] }
 
 # core
 tokio = { version = "1", features = ["full"] }

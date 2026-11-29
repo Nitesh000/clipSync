@@ -1,7 +1,7 @@
 //! `clipsync`: thin client for the ClipSync API socket.
 //!
 //!   clipsync status | devices
-//!   clipsync send <file>... [--to <device>]
+//!   clipsync send <file or folder>... [--to <device>]
 //!   clipsync clip [text]          (stdin if piped; the Mac clipboard if neither)
 //!   clipsync pair                 (QR code in the terminal)
 //!   clipsync plugins [enable|disable <id>]
@@ -33,8 +33,11 @@ fn socket_path() -> PathBuf {
         extern "C" {
             fn getuid() -> u32;
         }
+        // Unique per data folder, exactly like the app's fallback.
+        let b = p.as_os_str().as_encoded_bytes();
+        let h = b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, c| (h ^ u64::from(*c)).wrapping_mul(0x0000_0100_0000_01b3));
         // SAFETY: getuid has no preconditions.
-        PathBuf::from(format!("/tmp/clipsync-{}.sock", unsafe { getuid() }))
+        PathBuf::from(format!("/tmp/clipsync-{}-{:08x}.sock", unsafe { getuid() }, (h ^ (h >> 32)) as u32))
     }
 }
 
@@ -56,7 +59,7 @@ fn call(method: &str, params: Value) -> Result<Value, String> {
 const USAGE: &str = "usage:
   clipsync status                      this Mac's name, port, addresses
   clipsync devices                     paired devices
-  clipsync send <file>... [--to <dev>] send files (to all connected devices by default)
+  clipsync send <path>... [--to <dev>] send files and folders (to all connected devices by default)
   clipsync clip [text]                 send text (or stdin, or the Mac clipboard)
   clipsync pair [--host <h>]           show a pairing QR code (h: address in the QR)
   clipsync plugins [enable|disable <id>]
@@ -100,17 +103,22 @@ fn run(args: &[String]) -> Result<(), String> {
             if files.is_empty() {
                 return Err("send: no files given".into());
             }
-            for f in files {
-                let path = std::fs::canonicalize(&f).map_err(|e| format!("{f}: {e}"))?;
-                let mut p = json!({ "path": path });
-                if let Some(t) = &to {
-                    p["peer"] = json!(t);
-                }
-                let r = call("files.send", p)?;
-                let names: Vec<&str> =
-                    r["queued"].as_array().into_iter().flatten().filter_map(|q| q["peer"].as_str()).collect();
-                println!("{f} → {}", names.join(", "));
+            // All at once: several files, or any folder, go as one batch.
+            let paths = files
+                .iter()
+                .map(|f| std::fs::canonicalize(f).map_err(|e| format!("{f}: {e}")))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut p = json!({ "paths": paths });
+            if let Some(t) = &to {
+                p["peer"] = json!(t);
             }
+            let r = call("files.send", p)?;
+            let names: Vec<&str> =
+                r["queued"].as_array().into_iter().flatten().filter_map(|q| q["peer"].as_str()).collect();
+            let n = r["files"].as_u64().unwrap_or(0);
+            let what = r["name"].as_str().unwrap_or("files");
+            let count = if n == 1 { String::new() } else { format!(" ({n} files)") };
+            println!("{what}{count} → {}", names.join(", "));
         }
         "clip" => {
             let text = if args.len() > 1 {

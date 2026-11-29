@@ -77,6 +77,44 @@ These stay the same on the wire: `_clipsync._tcp`, `clipsync://pair`, and the `n
 - A second concurrent offer from the same peer is rejected with `"busy"`.
 - The sender waits up to 120 s for `accept` or `reject`. Each direction has one stream per connection; later sends queue.
 
+### files v1 additions: folders and batches (app 0.2.0, 2026-11-29)
+
+Additive and optional, so `files` stays `v: 1`. An older receiver ignores the new fields: it asks once per file and saves every file flat in its download folder.
+
+- **Two optional fields in `files.offer`:**
+  - `path`: the file's relative path inside what was shared, `/`-separated, ending in `name`. Example: `"Photos/2024/IMG_1.jpg"`. Sent only for files inside a folder.
+  - `batch {id, name, files, bytes}`: `id` is a UUID (lowercase, hyphenated); `name` is a display label (the folder's name, or `"3 items"`); `files` is the total number of files (u32); `bytes` is their total size (u64). Every offer in the batch carries the same object.
+- **What makes a batch (sender):**
+  - Sharing a folder, or more than one file at once. A single file is sent exactly as before: no `batch`, no `path`.
+  - Folders are walked recursively, in a stable (sorted) order.
+  - Skipped: symbolic links, hidden entries (names starting with `.`), and empty folders.
+  - At most 10 000 files per batch. Over that, the sender refuses before offering anything.
+- **On the wire nothing else changes:** every file is its own stream, with `offer`/`accept`/chunks/`done`/`sha256` as above. Files go one at a time, in order.
+- **Stopping a batch:**
+  - The sender stops offering the rest of the batch when the receiver rejects a file with `"declined"`, `"cancelled"` or `"timed out"`, when the receiver never answers an offer (the sender's own 120 s timeout), or when the receiver sends `cancel` for a stream of the batch. Other reject reasons fail only that file; the sender carries on with the next one.
+  - Folder levels are walked in name order, case-insensitive. The order isn't part of the protocol; it just keeps both apps alike.
+  - To cancel a whole batch from the UI:
+    - Sender: send `cancel {streamId}` for the current stream and drop the rest.
+    - Receiver: send `cancel {streamId}` for the current stream, and reject any further offer of that batch with `"cancelled"`.
+- **Receiver, asking:**
+  - In ask-mode, ask once per batch, at its first offer, e.g. *Pixel 8 wants to send "Photos" (120 files, 1.2 GB).*
+  - Accepted: later offers with the same `batch.id` from the same peer are accepted without asking.
+  - Declined: those offers are rejected with `"declined"`.
+  - Nobody answers within 120 s: reply `"timed out"` to that offer and treat the batch as declined (later offers get `"declined"`).
+  - A batch is forgotten 5 min after its last offer.
+- **Receiver, saving:**
+  - Split `path` on `/` and sanitize each component with the same rules as `name`. Drop empty, `.` and `..` components.
+  - At most 16 folder levels below the download folder (the file name isn't counted). Deeper components are dropped, so the file lands in the 16th folder.
+  - The top-level folder is made unique once per batch (`Photos` → `Photos (1)` if `Photos` exists). All files of that batch then go under the same folder.
+  - Robustness (Mac, 2026-11-29): a `path` with no folder in it (e.g. `"IMG_1.jpg"`) means the sender left out the top folder, so the Mac uses `batch.name` as the folder. Senders should still include the top folder.
+  - Files without `path` (a multi-file share) go flat in the download folder as before, with no batch folder. Their notification reveals the download folder. Name clashes get ` (1)`, ` (2)`, …
+- **Notifications:** one per batch, not one per file.
+  - When every file is handled or the batch stopped: *Received 120 files from Pixel 8* (with "Photos"), and *Sent "Photos" to Yuu's MacBook*.
+  - Clicking reveals the folder.
+  - Per-file failures are summed up: *118 of 120 files received*.
+- **Transfers UI:** a batch shows as one row: the name, files done of total, bytes done of total, speed. Cancel on that row cancels the batch.
+- **Fast transfer:** a batch whose total `bytes` is ≥ 100 000 000 asks for the direct link before its first file (`request.bytes` = the batch total), even if every file in it is small. The busy rule already covers queued files, so the link stays up for the whole batch.
+
 ## Performance
 
 The target is to be faster than AirDrop. The Mac side does about 1.2 GB/s each way on loopback.

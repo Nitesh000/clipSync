@@ -33,6 +33,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         choose_download_dir,
         send_files,
         pick_files,
+        share_summary,
+        send_share,
+        cancel_share,
+        show_window,
         cancel_transfer,
         open_plugins_folder,
         reveal,
@@ -181,28 +185,123 @@ fn choose_download_dir(app: AppHandle) {
     });
 }
 
+/// Files or folders dropped on the Transfers window, sent to its selected device.
 #[tauri::command]
 async fn send_files(app: AppHandle, paths: Vec<PathBuf>, peer: Option<String>) -> Res<()> {
-    super::send_paths(&app, paths, peer).await;
+    super::send_paths(&app, paths, peer).await
+}
+
+/// "Choose…" in the Transfers window: send straight to its selected device.
+#[tauri::command]
+fn pick_files(app: AppHandle, peer: Option<String>) {
+    pick(&app, move |app, paths| {
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = super::send_paths(&app, paths, peer).await {
+                super::ui::alert(&app, "Couldn’t send", &e);
+            }
+        });
+    });
+}
+
+/// Tray "Send Files or Folders…": pick, then choose the device.
+pub fn pick_and_share(app: AppHandle) {
+    pick(&app, |app, paths| super::choose_device(&app, paths));
+}
+
+/// One Open panel for files and folders together (the dialog plugin can
+/// only do one or the other), then `then` with what was chosen.
+fn pick(app: &AppHandle, then: impl FnOnce(AppHandle, Vec<PathBuf>) + Send + 'static) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let paths = choose_files_and_folders();
+        if !paths.is_empty() {
+            then(handle, paths);
+        }
+    });
+}
+
+/// Runs the macOS Open panel modally. Main thread only.
+fn choose_files_and_folders() -> Vec<PathBuf> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSModalResponseOK, NSOpenPanel};
+    use objc2_foundation::NSString;
+
+    let Some(mtm) = MainThreadMarker::new() else { return Vec::new() };
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseFiles(true);
+    panel.setCanChooseDirectories(true);
+    panel.setAllowsMultipleSelection(true);
+    panel.setMessage(Some(&NSString::from_str("Choose files or folders to send")));
+    panel.setPrompt(Some(&NSString::from_str("Choose")));
+    // A menu-bar app isn't frontmost; bring the panel to the front.
+    #[allow(deprecated)]
+    NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+    if panel.runModal() != NSModalResponseOK {
+        return Vec::new();
+    }
+    panel.URLs().iter().filter_map(|u| u.path()).map(|p| PathBuf::from(p.to_string())).collect()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShareSummary {
+    /// "Photos", "report.pdf" or "3 items".
+    label: String,
+    files: usize,
+    bytes: u64,
+    has_folder: bool,
+    /// Why it can't be sent (an empty folder, too many files…).
+    error: Option<String>,
+}
+
+/// What the "Send to…" picker is about to send. Walks folders, so it runs
+/// on a blocking thread.
+#[tauri::command]
+async fn share_summary(state: State<'_, AppState>) -> Res<ShareSummary> {
+    let paths = state.share.lock().unwrap().clone();
+    if paths.is_empty() {
+        return Err("Nothing to send.".into());
+    }
+    let first = paths[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let label = if paths.len() == 1 { first } else { format!("{} items", paths.len()) };
+    let res = tauri::async_runtime::spawn_blocking(move || crate::plugins::files::collect(&paths)).await.map_err(err)?;
+    Ok(match res {
+        Ok(c) => ShareSummary { label: c.label, files: c.entries.len(), bytes: c.bytes, has_folder: c.has_folder, error: None },
+        Err(e) => ShareSummary { label, files: 0, bytes: 0, has_folder: false, error: Some(format!("{e:#}")) },
+    })
+}
+
+/// The device was picked: send, close the picker, show the Transfers window.
+#[tauri::command]
+async fn send_share(app: AppHandle, state: State<'_, AppState>, peer: String) -> Res<()> {
+    let paths = state.share.lock().unwrap().clone();
+    if paths.is_empty() {
+        return Err("Nothing to send.".into());
+    }
+    super::send_paths(&app, paths, Some(peer)).await?;
+    state.share.lock().unwrap().clear();
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = tauri::Manager::get_webview_window(&a, "send") {
+            let _ = w.close();
+        }
+        super::open_window(&a, "drop");
+    });
     Ok(())
 }
 
 #[tauri::command]
-fn pick_files(app: AppHandle, peer: Option<String>) {
-    pick_and_send(app, peer);
+fn cancel_share(app: AppHandle, state: State<'_, AppState>) {
+    state.share.lock().unwrap().clear();
+    if let Some(w) = tauri::Manager::get_webview_window(&app, "send") {
+        let _ = w.close();
+    }
 }
 
-pub fn pick_and_send(app: AppHandle, peer: Option<String>) {
-    #[cfg(target_os = "macos")]
-    let _ = app.show();
-    let handle = app.clone();
-    app.dialog().file().set_title("Send to your devices").pick_files(move |files| {
-        let paths: Vec<PathBuf> = files.unwrap_or_default().into_iter().filter_map(|f| f.into_path().ok()).collect();
-        if !paths.is_empty() {
-            super::open_window(&handle, "drop");
-            tauri::async_runtime::spawn(async move { super::send_paths(&handle, paths, peer).await });
-        }
-    });
+/// Open one of our own windows (unknown labels are ignored).
+#[tauri::command]
+fn show_window(app: AppHandle, label: String) {
+    super::open_window(&app, &label);
 }
 
 #[tauri::command]

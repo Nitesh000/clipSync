@@ -20,6 +20,8 @@ pub struct AppState {
     tray: Mutex<Option<TrayParts>>,
     pub last_received: Mutex<Option<PathBuf>>,
     pub hint: Mutex<Option<String>>,
+    /// Files and folders waiting in the "Send to…" picker.
+    pub share: Mutex<Vec<PathBuf>>,
     /// We bound the API socket, so we may remove it on exit. Never delete a
     /// socket another (running) instance owns.
     owns_socket: std::sync::atomic::AtomicBool,
@@ -65,6 +67,7 @@ pub fn run() {
             tray: Mutex::new(None),
             last_received: Mutex::new(None),
             hint: Mutex::new(None),
+            share: Mutex::new(Vec::new()),
             owns_socket: Default::default(),
         })
         .invoke_handler(commands::handler())
@@ -88,8 +91,8 @@ pub fn run() {
         RunEvent::Opened { urls } => {
             let paths: Vec<PathBuf> = urls.iter().filter_map(|u| u.to_file_path().ok()).collect();
             if !paths.is_empty() {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move { send_shared(app, paths).await });
+                tracing::info!(items = paths.len(), "shared to ClipSync");
+                choose_device(app, paths);
             }
         }
         RunEvent::Exit => {
@@ -154,36 +157,26 @@ async fn start_core(app: AppHandle, core: Core) {
     }
 }
 
-/// Files shared from Finder or another app. If ClipSync was just launched by
-/// the share, give the phone a moment to (re)connect before sending.
-async fn send_shared(app: AppHandle, paths: Vec<PathBuf>) {
-    tracing::info!(files = paths.len(), "files shared to ClipSync");
-    let core = app.state::<AppState>().core.clone();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while core.connected_count() == 0 && std::time::Instant::now() < deadline {
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    }
-    if core.connected_count() == 0 {
-        ui::alert(&app, "No device connected", "Open ClipSync on your phone, on the same Wi-Fi as this Mac, then share the files again.");
-        return;
-    }
+/// Like AirDrop: show the "Send to…" picker for these files and folders.
+/// Picking a device sends them and switches to the Transfers window. A
+/// device that's still connecting lights up in the picker when it's ready.
+pub fn choose_device(app: &AppHandle, paths: Vec<PathBuf>) {
+    *app.state::<AppState>().share.lock().unwrap() = paths;
     let a = app.clone();
-    let _ = app.run_on_main_thread(move || open_window(&a, "drop"));
-    send_paths(&app, paths, None).await;
+    let _ = app.run_on_main_thread(move || {
+        let _ = a.emit_to("send", "share-changed", ());
+        open_window(&a, "send");
+    });
 }
 
-pub async fn send_paths(app: &AppHandle, paths: Vec<PathBuf>, peer: Option<String>) {
+/// Send files and folders now: several items, or any folder, go as one batch.
+pub async fn send_paths(app: &AppHandle, paths: Vec<PathBuf>, peer: Option<String>) -> Result<(), String> {
     let core = app.state::<AppState>().core.clone();
-    for path in paths {
-        let mut args = serde_json::json!({ "path": path });
-        if let Some(p) = &peer {
-            args["peer"] = p.clone().into();
-        }
-        if let Err(e) = core.plugin_command("files", "send", args).await {
-            ui::alert(app, "Couldn’t send the file", &format!("{}: {e:#}", path.display()));
-            break;
-        }
+    let mut args = serde_json::json!({ "paths": paths });
+    if let Some(p) = &peer {
+        args["peer"] = p.clone().into();
     }
+    core.plugin_command("files", "send", args).await.map(|_| ()).map_err(|e| format!("{e:#}"))
 }
 
 // -- tray ----------------------------------------------------------------------
@@ -221,7 +214,7 @@ fn tray_menu(
         b = b.item(hint);
     }
     b.separator()
-        .text("send_file", "Send File…")
+        .text("send_file", "Send Files or Folders…")
         .text("send_clip", "Send Clipboard")
         .text("drop", "Transfers…")
         .item(reveal)
@@ -281,7 +274,7 @@ fn on_menu(app: &AppHandle, id: &str) {
         "devices" => open_window(app, "devices"),
         "plugins" => open_window(app, "plugins"),
         "drop" => open_window(app, "drop"),
-        "send_file" => commands::pick_and_send(app.clone(), None),
+        "send_file" => commands::pick_and_share(app.clone()),
         "send_clip" => {
             let core = state.core.clone();
             let app = app.clone();
@@ -337,14 +330,16 @@ pub fn open_window(app: &AppHandle, label: &str) {
         "pair" => ("Pair New Device", 380.0, 560.0),
         "devices" => ("Devices", 460.0, 520.0),
         "plugins" => ("Settings", 460.0, 760.0),
-        "drop" => ("Send Files", 360.0, 440.0),
+        "drop" => ("Transfers", 360.0, 460.0),
+        "send" => ("Send with ClipSync", 400.0, 380.0),
         _ => return,
     };
     let built = WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("{label}.html").into()))
         .title(title)
         .inner_size(w, h)
-        .resizable(label != "pair")
-        .always_on_top(label == "drop")
+        .resizable(label != "pair" && label != "send")
+        .always_on_top(label == "drop" || label == "send")
+        .center()
         .focused(true)
         .build();
     match built {

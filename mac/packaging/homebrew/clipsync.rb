@@ -10,7 +10,7 @@
 # tags like v0.1.0. Change `url`, `homepage` and `livecheck` if the repo is
 # named differently.
 cask "clipsync" do
-  version "0.1.0"
+  version "0.2.0"
   sha256 "REPLACE_WITH_SHA256_OF_DMG"
 
   url "https://github.com/Nitesh000/clipSync/releases/download/v#{version}/ClipSync_#{version}_universal.dmg",

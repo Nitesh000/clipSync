@@ -3,8 +3,13 @@
 //! One active outgoing stream per peer (later sends queue behind it).
 //! Incoming files are written to `<download dir>/<name>.part`, verified,
 //! then renamed.
+//!
+//! Folders and multi-file shares travel as a *batch* (PROTOCOL-NOTES.md →
+//! "folders and batches"). Every file is still its own stream, but its offer
+//! carries `batch` and `path`: the receiver asks once, recreates the folder,
+//! and both sides show progress and notify per batch, not per file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,8 +24,8 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::core::crypto::Sha256;
-use crate::core::power::Activity;
 use crate::core::identity::downloads_dir;
+use crate::core::power::Activity;
 use crate::plugin::{Notice, PeerRef, Plugin, PluginHost};
 
 pub const ID: &str = "files";
@@ -31,6 +36,253 @@ const READ_BLOCK: usize = 16 * CHUNK;
 const READ_AHEAD: usize = 8;
 const ACCEPT_TIMEOUT: Duration = Duration::from_secs(120);
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+/// Sizes from which a "Sending…/Receiving…" notification is shown.
+const NOTIFY_START_BYTES: u64 = 20_000_000;
+/// Most files one batch may hold.
+pub const MAX_BATCH_FILES: usize = 10_000;
+/// Most folder levels a batch recreates (the file name isn't counted).
+pub const MAX_DEPTH: usize = 16;
+/// A receiving batch is forgotten this long after its last activity.
+const BATCH_FORGET: Duration = Duration::from_secs(300);
+
+// -- batches -------------------------------------------------------------------
+
+/// `batch {id, name, files, bytes}` in an offer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BatchInfo {
+    pub id: Uuid,
+    pub name: String,
+    pub files: u32,
+    pub bytes: u64,
+}
+
+impl BatchInfo {
+    fn to_json(&self) -> Value {
+        json!({ "id": self.id, "name": self.name, "files": self.files, "bytes": self.bytes })
+    }
+
+    fn from_json(v: &Value) -> Option<Self> {
+        Some(Self {
+            id: v.get("id")?.as_str()?.parse().ok()?,
+            name: sanitize_name(v.get("name").and_then(Value::as_str).unwrap_or("Files")),
+            files: v.get("files")?.as_u64()?.min(u32::MAX as u64) as u32,
+            bytes: v.get("bytes").and_then(Value::as_u64).unwrap_or(0),
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Outcome {
+    Ok,
+    Failed,
+    Skipped,
+}
+
+struct Batch {
+    info: BatchInfo,
+    /// "out" (we send) or "in" (we receive).
+    dir: &'static str,
+    peer_id: String,
+    peer_name: String,
+    /// Each handled file → outcome and size. Keyed by stream id when sending,
+    /// by relative path (or name) when receiving, so a file the phone
+    /// re-offers after a dropped link replaces its earlier failure.
+    done: HashMap<String, (Outcome, u64)>,
+    current_name: Option<String>,
+    current_bytes: u64,
+    stopped: bool,
+    /// The user cancelled it here: no notification.
+    by_user: bool,
+    /// Why it stopped, or the first file failure, in words.
+    reason: Option<String>,
+    finished: bool,
+    /// Receiving: the user's answer (None while asking).
+    accepted: Option<bool>,
+    /// Receiving: top-level folder in the offers → the folder we made for it.
+    roots: HashMap<String, PathBuf>,
+    /// Receiving: every stream offered in it, so a cancel for any of them
+    /// (even one that already finished) stops the whole batch.
+    streams: HashSet<Uuid>,
+    /// What clicking the notification reveals.
+    reveal: Option<PathBuf>,
+    last_seen: Instant,
+}
+
+impl Batch {
+    fn new(info: BatchInfo, dir: &'static str, peer: &PeerRef) -> Self {
+        Self {
+            info,
+            dir,
+            peer_id: peer.id.clone(),
+            peer_name: peer.name.clone(),
+            done: HashMap::new(),
+            current_name: None,
+            current_bytes: 0,
+            stopped: false,
+            by_user: false,
+            reason: None,
+            finished: false,
+            accepted: None,
+            roots: HashMap::new(),
+            streams: HashSet::new(),
+            reveal: None,
+            last_seen: Instant::now(),
+        }
+    }
+
+    fn count(&self, o: Outcome) -> u32 {
+        self.done.values().filter(|(x, _)| *x == o).count() as u32
+    }
+
+    fn running(&self) -> bool {
+        !self.stopped && !self.finished
+    }
+
+    /// The Transfers window's row for this batch.
+    fn record(&self) -> Value {
+        // Bytes that actually arrived: files skipped or failed don't count.
+        let handled: u64 = self.done.values().filter(|(o, _)| *o == Outcome::Ok).map(|(_, s)| *s).sum();
+        json!({
+            "batch": true, "direction": self.dir, "name": self.info.name, "peer": self.peer_name,
+            "files": self.info.files, "filesDone": self.count(Outcome::Ok),
+            "filesFailed": self.count(Outcome::Failed) + self.count(Outcome::Skipped),
+            "current": self.current_name,
+            "bytes": (handled + self.current_bytes).min(self.info.bytes.max(1)),
+            "total": self.info.bytes,
+        })
+    }
+}
+
+fn files_word(n: u32) -> String {
+    if n == 1 {
+        "1 file".into()
+    } else {
+        format!("{n} files")
+    }
+}
+
+// -- what a send contains ------------------------------------------------------
+
+/// One file to send: where it is and, inside a folder, its relative path
+/// (`"Photos/2024/a.jpg"`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub rel: Option<String>,
+    pub size: u64,
+}
+
+/// The files in a send of some paths, with folders expanded.
+#[derive(Debug)]
+pub struct Collected {
+    pub entries: Vec<Entry>,
+    /// "Photos", "a.pdf" or "3 items".
+    pub label: String,
+    pub bytes: u64,
+    /// Sent as one batch (a folder, or more than one file).
+    pub is_batch: bool,
+    /// The send includes at least one folder.
+    pub has_folder: bool,
+}
+
+fn display_name(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Folder".into())
+}
+
+/// Expand `paths` into the files to send. Folders are walked in name order
+/// (case-insensitive); hidden entries, symbolic links and empty folders are
+/// skipped. Blocking: call from a blocking thread for big folders.
+pub fn collect(paths: &[PathBuf]) -> Result<Collected> {
+    let mut entries = Vec::new();
+    let mut has_folder = false;
+    for p in paths {
+        let meta = std::fs::metadata(p).with_context(|| format!("“{}” can’t be read", display_name(p)))?;
+        if meta.is_dir() {
+            has_folder = true;
+            walk(p, &display_name(p), 1, &mut entries)?;
+        } else if meta.is_file() {
+            push(&mut entries, Entry { path: p.clone(), rel: None, size: meta.len() })?;
+        }
+    }
+    if entries.is_empty() {
+        match paths {
+            [one] => bail!("“{}” has no files to send.", display_name(one)),
+            _ => bail!("There are no files to send."),
+        }
+    }
+    let label = match paths {
+        [one] => display_name(one),
+        many => format!("{} items", many.len()),
+    };
+    let bytes = entries.iter().map(|e| e.size).sum();
+    let is_batch = entries.len() > 1 || has_folder;
+    Ok(Collected { entries, label, bytes, is_batch, has_folder })
+}
+
+fn push(out: &mut Vec<Entry>, e: Entry) -> Result<()> {
+    if out.len() >= MAX_BATCH_FILES {
+        bail!("That’s more than {} files. Send a smaller folder, or zip it first.", MAX_BATCH_FILES);
+    }
+    out.push(e);
+    Ok(())
+}
+
+fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<Entry>) -> Result<()> {
+    if depth > MAX_DEPTH {
+        tracing::warn!("skipping {}: more than {MAX_DEPTH} folders deep", dir.display());
+        return Ok(());
+    }
+    let items = match std::fs::read_dir(dir) {
+        Ok(it) => it,
+        Err(e) if depth == 1 => return Err(e).with_context(|| format!("“{}” can’t be read", display_name(dir))),
+        Err(e) => {
+            tracing::warn!("skipping unreadable folder {}: {e}", dir.display());
+            return Ok(());
+        }
+    };
+    let mut items: Vec<_> = items.filter_map(|e| e.ok()).collect();
+    items.sort_by_cached_key(|e| e.file_name().to_string_lossy().to_lowercase());
+    for e in items {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(ft) = e.file_type() else { continue };
+        let child = format!("{rel}/{name}");
+        if ft.is_dir() {
+            walk(&e.path(), &child, depth + 1, out)?;
+        } else if ft.is_file() {
+            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+            push(out, Entry { path: e.path(), rel: Some(child), size })?;
+        }
+        // Symbolic links and anything else are skipped.
+    }
+    Ok(())
+}
+
+/// The folders of an offer's `path` (without the file name), sanitized:
+/// no empty, `.` or `..` components, at most [`MAX_DEPTH`].
+pub fn rel_dirs(rel: &str) -> Vec<String> {
+    let parts: Vec<&str> = rel.split(['/', '\\']).collect();
+    parts[..parts.len().saturating_sub(1)]
+        .iter()
+        .map(|c| c.trim())
+        .filter(|c| !c.is_empty() && *c != "." && *c != "..")
+        .map(sanitize_name)
+        .take(MAX_DEPTH)
+        .collect()
+}
+
+/// `dir/name`, or `dir/name (1)`, `dir/name (2)`, … for a new folder.
+pub fn unique_dir(dir: &Path, name: &str) -> PathBuf {
+    let candidate = dir.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    (1..).map(|i| dir.join(format!("{name} ({i})"))).find(|c| !c.exists()).expect("unbounded")
+}
+
+// -- state ---------------------------------------------------------------------
 
 struct Incoming {
     peer: PeerRef,
@@ -44,6 +296,9 @@ struct Incoming {
     next_seq: u32,
     received: u64,
     last_progress: Instant,
+    batch: Option<Uuid>,
+    /// The file's key in its batch (relative path, or name).
+    key: String,
 }
 
 struct OutgoingCtl {
@@ -51,12 +306,14 @@ struct OutgoingCtl {
     peer_conn: u64,
     accept: Option<oneshot::Sender<Result<(), String>>>,
     cancel: Arc<AtomicBool>,
+    batch: Option<Uuid>,
 }
 
 struct Job {
     peer_id: String,
-    path: PathBuf,
+    entry: Entry,
     stream: Uuid,
+    batch: Option<Uuid>,
     /// Counts as busy (keeps a fast link up) from enqueue to done.
     _pending: crate::core::power::Pending,
 }
@@ -68,6 +325,12 @@ struct Shared {
     incoming: tokio::sync::Mutex<HashMap<Uuid, Incoming>>,
     outgoing: Mutex<HashMap<Uuid, OutgoingCtl>>,
     queues: Mutex<HashMap<String, mpsc::UnboundedSender<Job>>>,
+    batches: Mutex<HashMap<Uuid, Batch>>,
+    /// Offers we haven't accepted yet (asking, or creating the file): stream
+    /// → (peer id, cancelled). A cancel that arrives in that window is
+    /// remembered here, and the offer is then dropped instead of accepted.
+    /// Read and written under the `incoming` lock.
+    answering: Mutex<HashMap<Uuid, (String, bool)>>,
     /// Latest state of recent transfers, so a Transfers window opened
     /// mid-transfer (e.g. from a notification) shows them too.
     recent: Mutex<Vec<(Uuid, Value)>>,
@@ -78,14 +341,14 @@ impl Shared {
         self.host.lock().unwrap().clone()
     }
 
-    /// Merge `patch` into the stream's record; returns the full record.
-    fn remember(&self, stream: Uuid, patch: Value) -> Value {
+    /// Merge `patch` into the record of a stream or batch; returns the full record.
+    fn remember(&self, id: Uuid, patch: Value) -> Value {
         const KEEP: usize = 30;
         let mut recent = self.recent.lock().unwrap();
-        let idx = match recent.iter().position(|(id, _)| *id == stream) {
+        let idx = match recent.iter().position(|(rid, _)| *rid == id) {
             Some(i) => i,
             None => {
-                recent.push((stream, json!({ "streamId": stream, "startedAt": crate::core::frame::now_ms() })));
+                recent.push((id, json!({ "streamId": id, "startedAt": crate::core::frame::now_ms() })));
                 if recent.len() > KEEP {
                     recent.remove(0);
                 }
@@ -99,22 +362,245 @@ impl Shared {
         rec.clone()
     }
 
-    fn progress(&self, stream: Uuid, dir: &str, name: &str, peer: &PeerRef, bytes: u64, total: u64) {
-        let rec = self.remember(stream, json!({
-            "direction": dir, "name": name, "peer": peer.name, "bytes": bytes, "total": total,
-        }));
+    fn emit(&self, id: Uuid, topic: &str, patch: Value) {
+        let rec = self.remember(id, patch);
         if let Some(h) = self.host() {
-            h.emit(ID, "progress", rec);
+            h.emit(ID, topic, rec);
         }
     }
 
+    fn progress(&self, stream: Uuid, dir: &str, name: &str, peer: &PeerRef, bytes: u64, total: u64) {
+        self.emit(stream, "progress", json!({
+            "direction": dir, "name": name, "peer": peer.name, "bytes": bytes, "total": total,
+        }));
+    }
+
     fn finished(&self, stream: Uuid, dir: &str, name: &str, ok: bool, detail: Value) {
-        let rec = self.remember(stream, json!({
+        self.emit(stream, "finished", json!({
             "direction": dir, "name": name, "ok": ok, "detail": detail, "finishedAt": crate::core::frame::now_ms(),
         }));
-        if let Some(h) = self.host() {
-            h.emit(ID, "finished", rec);
+    }
+
+    // -- batch bookkeeping ---------------------------------------------------
+
+    fn batch_info(&self, id: Uuid) -> Option<BatchInfo> {
+        self.batches.lock().unwrap().get(&id).map(|b| b.info.clone())
+    }
+
+    fn batch_running(&self, id: Uuid) -> bool {
+        self.batches.lock().unwrap().get(&id).is_some_and(Batch::running)
+    }
+
+    /// The batch's info if no file of it has started yet.
+    fn batch_first(&self, id: Uuid) -> Option<BatchInfo> {
+        let m = self.batches.lock().unwrap();
+        m.get(&id).filter(|b| b.done.is_empty() && b.current_name.is_none()).map(|b| b.info.clone())
+    }
+
+    fn batch_progress(&self, id: Uuid, name: &str, bytes: u64) {
+        let rec = {
+            let mut m = self.batches.lock().unwrap();
+            let Some(b) = m.get_mut(&id).filter(|b| !b.finished) else { return };
+            b.current_name = Some(name.to_owned());
+            b.current_bytes = bytes;
+            b.last_seen = Instant::now();
+            b.record()
+        };
+        self.emit(id, "progress", rec);
+    }
+
+    /// One file of a batch is handled. The batch finishes with its last file.
+    fn batch_file_done(&self, id: Uuid, key: String, outcome: Outcome, size: u64, saved: Option<PathBuf>, reason: Option<String>) {
+        let (complete, rec) = {
+            let mut m = self.batches.lock().unwrap();
+            let Some(b) = m.get_mut(&id).filter(|b| !b.finished) else { return };
+            // Same key as a file that already arrived: not a retry but a
+            // second file with that name (two "IMG_1.jpg" from different
+            // folders in a multi-file share).
+            let key = match b.done.get(&key) {
+                Some((Outcome::Ok, _)) => format!("{key}\u{0}{}", b.done.len()),
+                _ => key,
+            };
+            b.done.insert(key, (outcome, size));
+            b.current_name = None;
+            b.current_bytes = 0;
+            b.last_seen = Instant::now();
+            if let (Some(p), true) = (saved, b.roots.is_empty()) {
+                b.reveal = Some(p);
+            }
+            if b.reason.is_none() && outcome == Outcome::Failed {
+                b.reason = reason;
+            }
+            (b.done.len() as u32 >= b.info.files, b.record())
+        };
+        if complete {
+            self.batch_finish(id);
+        } else {
+            self.emit(id, "progress", rec);
         }
+    }
+
+    /// Stop a batch: `reason` in words, or None when the user cancelled it.
+    /// Sending: the rest of its queued files are skipped, and it finishes
+    /// after them. Receiving: it finishes now.
+    fn batch_stop(&self, id: Uuid, reason: Option<String>) {
+        let finish_now = {
+            let mut m = self.batches.lock().unwrap();
+            let Some(b) = m.get_mut(&id).filter(|b| b.running()) else { return };
+            b.stopped = true;
+            match reason {
+                Some(r) => b.reason = Some(r),
+                None => b.by_user = true,
+            }
+            b.dir == "in"
+        };
+        if finish_now {
+            self.batch_finish(id);
+        }
+    }
+
+    fn batch_finish(&self, id: Uuid) {
+        let (b_info, dir, peer, ok, rec, reason, by_user, reveal) = {
+            let mut m = self.batches.lock().unwrap();
+            let Some(b) = m.get_mut(&id).filter(|b| !b.finished) else { return };
+            b.finished = true;
+            b.current_name = None;
+            b.current_bytes = 0;
+            b.last_seen = Instant::now();
+            let out = (
+                b.info.clone(), b.dir, b.peer_name.clone(), b.count(Outcome::Ok), b.record(),
+                b.reason.clone(), b.by_user, b.reveal.clone(),
+            );
+            // A sending batch has nothing left to look up; a receiving one is
+            // kept for a while to answer late offers of it.
+            if b.dir == "out" {
+                m.remove(&id);
+            }
+            out
+        };
+        let all_ok = ok == b_info.files;
+        let summary = format!("{ok} of {}", files_word(b_info.files));
+        let error = if all_ok {
+            None
+        } else if by_user {
+            Some("Cancelled".to_owned())
+        } else {
+            Some(match &reason {
+                Some(r) if ok > 0 => format!("{summary}. {r}"),
+                Some(r) => r.clone(),
+                None => summary.clone(),
+            })
+        };
+        let mut rec = rec;
+        rec["ok"] = all_ok.into();
+        rec["finishedAt"] = crate::core::frame::now_ms().into();
+        rec["detail"] = json!({ "path": reveal, "peer": peer, "error": error });
+        self.emit(id, "finished", rec);
+        tracing::info!(batch = %id, dir, files = b_info.files, ok, "batch finished");
+
+        let Some(h) = self.host() else { return };
+        if by_user && !all_ok {
+            return;
+        }
+        let name = &b_info.name;
+        let size = human_size(b_info.bytes);
+        let reason_text = reason.map(|r| format!(" {r}")).unwrap_or_default();
+        let notice = match (dir, all_ok, ok) {
+            ("out", true, _) => Notice {
+                title: format!("Sent to {peer}"),
+                body: format!("“{name}” · {} ({size})", files_word(b_info.files)),
+                ..Default::default()
+            },
+            ("out", false, 0) => Notice { title: "Not sent".into(), body: format!("“{name}”.{reason_text}"), ..Default::default() },
+            ("out", false, _) => Notice {
+                title: "Some files weren’t sent".into(),
+                body: format!("{summary} from “{name}” sent to {peer}.{reason_text}"),
+                ..Default::default()
+            },
+            (_, true, _) => Notice {
+                title: format!("Received from {peer}"),
+                body: format!("“{name}” · {} ({size})", files_word(b_info.files)),
+                reveal,
+                ..Default::default()
+            },
+            (_, false, 0) => Notice { title: "Not received".into(), body: format!("“{name}”.{reason_text}"), ..Default::default() },
+            (_, false, _) => Notice {
+                title: "Some files weren’t received".into(),
+                body: format!("{summary} from “{name}” received from {peer}.{reason_text}"),
+                reveal,
+                ..Default::default()
+            },
+        };
+        h.notify(notice);
+    }
+
+    /// Cancel a whole batch from the UI, in either direction.
+    async fn cancel_batch(&self, id: Uuid) {
+        self.batch_stop(id, None);
+        self.cancel_outgoing(|_, c| c.batch == Some(id));
+        let streams: Vec<(Uuid, Incoming)> = {
+            let mut map = self.incoming.lock().await;
+            let ids: Vec<Uuid> = map.iter().filter(|(_, i)| i.batch == Some(id)).map(|(k, _)| *k).collect();
+            ids.into_iter().filter_map(|s| map.remove(&s).map(|i| (s, i))).collect()
+        };
+        for (stream, inc) in streams {
+            self.abort_incoming(stream, inc, "cancelled", true).await;
+        }
+    }
+
+    /// Forget a receiving batch a while after its last activity, and give up
+    /// on one whose sender went quiet.
+    fn watch_incoming_batch(self: &Arc<Self>, id: Uuid) {
+        let this = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                let (stale, finished) = match this.batches.lock().unwrap().get(&id) {
+                    None => break,
+                    Some(b) => (b.last_seen.elapsed() >= BATCH_FORGET, b.finished),
+                };
+                let active = this.incoming.lock().await.values().any(|i| i.batch == Some(id));
+                if !stale || active {
+                    continue;
+                }
+                if !finished {
+                    this.batch_stop(id, Some("The transfer stopped before all files arrived.".into()));
+                }
+                this.batches.lock().unwrap().remove(&id);
+                break;
+            }
+        });
+    }
+
+    /// Where a file of a receiving batch goes: its folders from `rel`, under
+    /// a top-level folder made unique once per batch.
+    fn batch_dir(&self, id: Uuid, base: &Path, rel: &str) -> std::io::Result<PathBuf> {
+        let mut m = self.batches.lock().unwrap();
+        let Some(b) = m.get_mut(&id) else { return Ok(base.to_path_buf()) };
+        let mut dirs = rel_dirs(rel);
+        // `path` is only sent for files inside a folder, so a path with no
+        // folder in it means the sender left out the top folder: use the
+        // batch's name (the folder's name) so the folder is still kept.
+        if dirs.is_empty() {
+            dirs.push(b.info.name.clone());
+        }
+        let Some((top, rest)) = dirs.split_first() else { return Ok(base.to_path_buf()) };
+        let root = match b.roots.get(top) {
+            Some(r) => r.clone(),
+            None => {
+                std::fs::create_dir_all(base)?;
+                let r = unique_dir(base, top);
+                std::fs::create_dir(&r)?;
+                if b.roots.is_empty() {
+                    b.reveal = Some(r.clone());
+                }
+                b.roots.insert(top.clone(), r.clone());
+                r
+            }
+        };
+        let dir = rest.iter().fold(root, |d, c| d.join(c));
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
     }
 }
 
@@ -131,11 +617,11 @@ impl FilesPlugin {
 
 // -- helpers -------------------------------------------------------------------
 
-/// Keep only a plain file name: no directories, no leading dots, no control chars.
 /// A peer's `reject` reason (wire value), in words.
 fn refused_text(peer: &str, reason: &str) -> String {
     match reason {
         "declined" => format!("{peer} declined the file."),
+        "cancelled" => format!("{peer} cancelled it."),
         "busy" => format!("{peer} is receiving another file. Try again in a moment."),
         "timed out" => format!("{peer} didn’t answer in time."),
         r if r.contains("write") || r.contains("space") => format!("{peer} couldn’t save the file. Its storage may be full."),
@@ -169,6 +655,7 @@ async fn wait_for_peer(host: &dyn PluginHost, id: &str, wait: Duration) -> Optio
     }
 }
 
+/// Keep only a plain file name: no directories, no leading dots, no control chars.
 pub fn sanitize_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = base.chars().filter(|c| !c.is_control() && *c != ':').collect();
@@ -258,9 +745,9 @@ fn read_blocks(mut file: std::fs::File, tx: mpsc::Sender<std::io::Result<Bytes>>
 }
 
 impl Shared {
-    fn enqueue(self: &Arc<Self>, peer_id: &str, path: PathBuf) -> Uuid {
+    fn enqueue(self: &Arc<Self>, peer_id: &str, entry: Entry, batch: Option<Uuid>) -> Uuid {
         let stream = Uuid::new_v4();
-        let job = Job { peer_id: peer_id.to_owned(), path, stream, _pending: crate::core::power::Pending::new() };
+        let job = Job { peer_id: peer_id.to_owned(), entry, stream, batch, _pending: crate::core::power::Pending::new() };
         let mut queues = self.queues.lock().unwrap();
         let job = match queues.get(peer_id) {
             Some(tx) => match tx.send(job) {
@@ -274,6 +761,24 @@ impl Shared {
         queues.insert(peer_id.to_owned(), tx);
         tokio::spawn(self.clone().send_worker(peer_id.to_owned(), rx));
         stream
+    }
+
+    /// Queue everything in `c` for `peer`: one stream, or one batch.
+    /// Returns the id the Transfers window shows it under.
+    fn enqueue_collected(self: &Arc<Self>, peer: &PeerRef, c: &Collected) -> Uuid {
+        if !c.is_batch {
+            return self.enqueue(&peer.id, c.entries[0].clone(), None);
+        }
+        let info = BatchInfo { id: Uuid::new_v4(), name: c.label.clone(), files: c.entries.len() as u32, bytes: c.bytes };
+        let id = info.id;
+        let batch = Batch::new(info, "out", peer);
+        let rec = batch.record();
+        self.batches.lock().unwrap().insert(id, batch);
+        self.emit(id, "progress", rec);
+        for e in &c.entries {
+            self.enqueue(&peer.id, e.clone(), Some(id));
+        }
+        id
     }
 
     async fn send_worker(self: Arc<Self>, peer_id: String, mut rx: mpsc::UnboundedReceiver<Job>) {
@@ -291,17 +796,28 @@ impl Shared {
                     continue;
                 }
             };
-            let name = sanitize_name(&job.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+            let name = sanitize_name(&display_name(&job.entry.path));
+            if let Some(b) = job.batch {
+                if !self.batch_running(b) {
+                    self.batch_file_done(b, job.stream.to_string(), Outcome::Skipped, job.entry.size, None, None);
+                    continue;
+                }
+            }
             let res = self.send_one(&job).await;
             self.outgoing.lock().unwrap().remove(&job.stream);
-            match res {
-                Ok(peer) => {
+            match (res, job.batch) {
+                (Ok(_), Some(b)) => self.batch_file_done(b, job.stream.to_string(), Outcome::Ok, job.entry.size, None, None),
+                (Err(e), Some(b)) => {
+                    tracing::info!(stream = %job.stream, batch = %b, "send failed: {e:#}");
+                    self.batch_file_done(b, job.stream.to_string(), Outcome::Failed, job.entry.size, None, Some(format!("{e:#}")));
+                }
+                (Ok(peer), None) => {
                     self.finished(job.stream, "out", &name, true, json!({ "peer": peer.name }));
                     if let Some(h) = self.host() {
                         h.notify(Notice { title: format!("Sent to {}", peer.name), body: name.clone(), reveal: None, ..Default::default() });
                     }
                 }
-                Err(e) => {
+                (Err(e), None) => {
                     tracing::info!(stream = %job.stream, "send failed: {e:#}");
                     self.finished(job.stream, "out", &name, false, json!({ "error": format!("{e:#}") }));
                     if let Some(h) = self.host() {
@@ -314,46 +830,78 @@ impl Shared {
 
     async fn send_one(&self, job: &Job) -> Result<PeerRef> {
         let host = self.host().ok_or_else(|| anyhow!("files plugin is disabled"))?;
-        // Big file: ask fastlane for a direct link first. It answers at once
-        // when it's off or not negotiated with this phone.
-        let size_hint = std::fs::metadata(&job.path).map(|m| m.len()).unwrap_or(0);
-        if size_hint >= crate::plugins::fastlane::THRESHOLD {
-            match host.call_plugin("fastlane", "prepare", json!({ "peer": job.peer_id, "bytes": size_hint })).await {
+        let size_hint = std::fs::metadata(&job.entry.path).map(|m| m.len()).unwrap_or(job.entry.size);
+        let first_of_batch = job.batch.and_then(|b| self.batch_first(b));
+        // Big file, or the first file of a big batch: ask fastlane for a
+        // direct link first. It answers at once when it's off or not
+        // negotiated with this phone.
+        let fast_bytes = first_of_batch.as_ref().map_or(0, |b| b.bytes).max(size_hint);
+        if fast_bytes >= crate::plugins::fastlane::THRESHOLD {
+            match host.call_plugin("fastlane", "prepare", json!({ "peer": job.peer_id, "bytes": fast_bytes })).await {
                 Ok(v) => tracing::info!(stream = %job.stream, fast = %v["fast"], reason = %v["reason"], "fast transfer"),
                 Err(e) => tracing::debug!(stream = %job.stream, "fast transfer not used: {e:#}"),
             }
         }
         // Resolve now, not at enqueue time: the peer may have reconnected
         // (it does, when the link switches networks).
-        let peer = wait_for_peer(&*host, &job.peer_id, Duration::from_secs(15))
-            .await
-            .ok_or_else(|| anyhow!("The device isn’t connected."))?;
-        let file = std::fs::File::open(&job.path).with_context(|| format!("opening {}", job.path.display()))?;
+        let Some(peer) = wait_for_peer(&*host, &job.peer_id, Duration::from_secs(15)).await else {
+            if let Some(b) = job.batch {
+                self.batch_stop(b, Some("The device disconnected.".into()));
+            }
+            bail!("The device isn’t connected.");
+        };
+        let file = std::fs::File::open(&job.entry.path).with_context(|| format!("opening {}", job.entry.path.display()))?;
         let meta = file.metadata()?;
         if !meta.is_file() {
-            bail!("Only files can be sent, not folders.");
+            bail!("Only files can be sent this way.");
         }
         let size = meta.len();
-        let name = sanitize_name(&job.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+        let name = sanitize_name(&display_name(&job.entry.path));
 
         let (accept_tx, accept_rx) = oneshot::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         self.outgoing.lock().unwrap().insert(
             job.stream,
-            OutgoingCtl { peer_id: peer.id.clone(), peer_conn: peer.conn, accept: Some(accept_tx), cancel: cancel.clone() },
+            OutgoingCtl {
+                peer_id: peer.id.clone(),
+                peer_conn: peer.conn,
+                accept: Some(accept_tx),
+                cancel: cancel.clone(),
+                batch: job.batch,
+            },
         );
-        host.send(&peer, ID, "offer", json!({
-            "streamId": job.stream, "name": name, "size": size, "mime": guess_mime(&job.path),
-        }))
-        .await?;
+        let mut offer = json!({ "streamId": job.stream, "name": name, "size": size, "mime": guess_mime(&job.entry.path) });
+        if let Some(info) = job.batch.and_then(|b| self.batch_info(b)) {
+            offer["batch"] = info.to_json();
+            if let Some(rel) = &job.entry.rel {
+                offer["path"] = rel.clone().into();
+            }
+        }
+        host.send(&peer, ID, "offer", offer).await?;
 
         match tokio::time::timeout(ACCEPT_TIMEOUT, accept_rx).await {
             Err(_) => {
                 let _ = host.send(&peer, ID, "cancel", json!({ "streamId": job.stream })).await;
-                bail!("{} didn’t respond.", peer.name)
+                let text = format!("{} didn’t respond.", peer.name);
+                if let Some(b) = job.batch {
+                    self.batch_stop(b, Some(text.clone()));
+                }
+                bail!("{text}")
             }
             Ok(Err(_)) => bail!("Cancelled."),
-            Ok(Ok(Err(reason))) => bail!("{}", refused_text(&peer.name, &reason)),
+            // Cancelled here while the phone was still deciding: tell it, so
+            // its prompt goes away.
+            Ok(Ok(Err(_))) if cancel.load(Ordering::SeqCst) => {
+                let _ = host.send(&peer, ID, "cancel", json!({ "streamId": job.stream, "reason": "cancelled" })).await;
+                bail!("Cancelled.")
+            }
+            Ok(Ok(Err(reason))) => {
+                let text = refused_text(&peer.name, &reason);
+                if let (Some(b), "declined" | "cancelled" | "timed out") = (job.batch, reason.as_str()) {
+                    self.batch_stop(b, Some(text.clone()));
+                }
+                bail!("{text}")
+            }
             Ok(Ok(Ok(()))) => {}
         }
 
@@ -366,23 +914,37 @@ impl Shared {
         let _awake = Activity::begin("Sending a file");
         let started = Instant::now();
         tracing::info!(stream = %job.stream, peer = %peer.name, bytes = size, "sending file");
-        let mut seq: u32 = 0;
-        let mut sent: u64 = 0;
-        let mut last = Instant::now();
-        self.progress(job.stream, "out", &name, &peer, 0, size);
-        if size >= 20_000_000 {
-            host.notify(Notice {
+        let report = |sent: u64| match job.batch {
+            Some(b) => self.batch_progress(b, &name, sent),
+            None => self.progress(job.stream, "out", &name, &peer, sent, size),
+        };
+        report(0);
+        match (&first_of_batch, job.batch) {
+            (Some(b), _) if b.bytes >= NOTIFY_START_BYTES => host.notify(Notice {
+                title: format!("Sending to {}", peer.name),
+                body: format!("“{}” ({}, {}). Click to see progress.", b.name, files_word(b.files), human_size(b.bytes)),
+                open_transfers: true,
+                ..Default::default()
+            }),
+            (None, None) if size >= NOTIFY_START_BYTES => host.notify(Notice {
                 title: format!("Sending to {}", peer.name),
                 body: format!("{name} ({}). Click to see progress.", human_size(size)),
                 open_transfers: true,
                 ..Default::default()
-            });
+            }),
+            _ => {}
         }
+        let mut seq: u32 = 0;
+        let mut sent: u64 = 0;
+        let mut last = Instant::now();
         while let Some(block) = blocks.recv().await {
             let block = block.context("reading file")?;
             for off in (0..block.len()).step_by(CHUNK) {
                 if cancel.load(Ordering::SeqCst) {
-                    bail!("cancelled");
+                    // Tell the phone so it drops the partial file. (If the
+                    // phone cancelled, this echo is ignored.)
+                    let _ = host.send(&peer, ID, "cancel", json!({ "streamId": job.stream, "reason": "cancelled" })).await;
+                    bail!("Cancelled.");
                 }
                 let chunk = block.slice(off..(off + CHUNK).min(block.len()));
                 let n = chunk.len() as u64;
@@ -393,7 +955,7 @@ impl Shared {
             }
             if last.elapsed() >= PROGRESS_EVERY {
                 last = Instant::now();
-                self.progress(job.stream, "out", &name, &peer, sent, size);
+                report(sent);
             }
         }
         let digest = reader.await.context("reader thread")?;
@@ -408,7 +970,7 @@ impl Shared {
             mb_per_s = format!("{:.1}", size as f64 / secs.max(1e-6) / 1e6),
             "file sent (queued to socket; peer verifies sha256)"
         );
-        self.progress(job.stream, "out", &name, &peer, sent, size);
+        report(sent);
         Ok(peer)
     }
 
@@ -427,6 +989,14 @@ impl Shared {
 
 // -- receiving -----------------------------------------------------------------
 
+enum Verdict {
+    /// Ask the user (or auto-accept).
+    Ask,
+    /// A later file of an accepted batch.
+    Accept,
+    Reject(&'static str),
+}
+
 impl Shared {
     async fn on_offer(self: &Arc<Self>, peer: &PeerRef, body: &Value) {
         let Some(host) = self.host() else { return };
@@ -436,6 +1006,8 @@ impl Shared {
             let _ = host.send(peer, ID, "reject", json!({ "streamId": stream, "reason": "missing size" })).await;
             return;
         };
+        let batch = body.get("batch").and_then(BatchInfo::from_json);
+        let rel = body.get("path").and_then(Value::as_str).filter(|_| batch.is_some()).map(str::to_owned);
         // A half-received file from an older connection of this peer is dead:
         // the phone re-offers after reconnecting, so don't answer "busy".
         let (pid, pconn) = (peer.id.clone(), peer.conn);
@@ -450,6 +1022,41 @@ impl Shared {
             }
         }
 
+        // A batch is asked about once; its later files go straight through.
+        let verdict = match &batch {
+            None => Verdict::Ask,
+            Some(b) => {
+                let mut m = self.batches.lock().unwrap();
+                match m.get_mut(&b.id) {
+                    None => {
+                        let mut st = Batch::new(b.clone(), "in", peer);
+                        st.streams.insert(stream);
+                        m.insert(b.id, st);
+                        drop(m);
+                        self.watch_incoming_batch(b.id);
+                        Verdict::Ask
+                    }
+                    Some(st) if st.peer_id != peer.id || st.dir != "in" => Verdict::Reject("declined"),
+                    Some(st) => {
+                        st.last_seen = Instant::now();
+                        st.streams.insert(stream);
+                        match st.accepted {
+                            Some(false) => Verdict::Reject("declined"),
+                            _ if !st.running() => Verdict::Reject("cancelled"),
+                            Some(true) => Verdict::Accept,
+                            None => Verdict::Reject("busy"),
+                        }
+                    }
+                }
+            }
+        };
+        if let Verdict::Reject(reason) = verdict {
+            tracing::info!(stream = %stream, peer = %peer.name, reason, "rejecting batch offer");
+            let _ = host.send(peer, ID, "reject", json!({ "streamId": stream, "reason": reason })).await;
+            return;
+        }
+
+        self.answering.lock().unwrap().insert(stream, (peer.id.clone(), false));
         let cfg = host.config();
         let this = self.clone();
         let peer = peer.clone();
@@ -457,36 +1064,118 @@ impl Shared {
         let pending = crate::core::power::Pending::new();
         tokio::spawn(async move {
             let _pending = pending;
-            let ok = cfg.files_auto_accept
-                || host
-                    .confirm("Receive file?", &format!("{} wants to send “{name}” ({}).", peer.name, human_size(size)))
-                    .await;
-            if !ok {
-                let _ = host.send(&peer, ID, "reject", json!({ "streamId": stream, "reason": "declined" })).await;
-                return;
+            // However this ends, the offer is no longer being answered.
+            struct Answered(Arc<Shared>, Uuid);
+            impl Drop for Answered {
+                fn drop(&mut self) {
+                    self.0.answering.lock().unwrap().remove(&self.1);
+                }
             }
-            let dir = cfg.download_dir.unwrap_or_else(downloads_dir);
+            let _answered = Answered(this.clone(), stream);
+            let answer = if matches!(verdict, Verdict::Accept) || cfg.files_auto_accept {
+                Some(true)
+            } else {
+                let (title, question) = match &batch {
+                    Some(b) => (
+                        "Receive files?",
+                        format!("{} wants to send “{}” ({}, {}).", peer.name, b.name, files_word(b.files), human_size(b.bytes)),
+                    ),
+                    None => ("Receive file?", format!("{} wants to send “{name}” ({}).", peer.name, human_size(size))),
+                };
+                tokio::time::timeout(ACCEPT_TIMEOUT, host.confirm(title, &question)).await.ok()
+            };
+            if let (Some(b), Verdict::Ask) = (&batch, &verdict) {
+                let mut m = this.batches.lock().unwrap();
+                if let Some(st) = m.get_mut(&b.id) {
+                    st.accepted = Some(answer == Some(true));
+                    if answer != Some(true) {
+                        // Declined: no row, no notification, later offers refused.
+                        st.stopped = true;
+                        st.finished = true;
+                    }
+                }
+            }
+            match answer {
+                Some(true) => {}
+                Some(false) => {
+                    let _ = host.send(&peer, ID, "reject", json!({ "streamId": stream, "reason": "declined" })).await;
+                    return;
+                }
+                None => {
+                    let _ = host.send(&peer, ID, "reject", json!({ "streamId": stream, "reason": "timed out" })).await;
+                    return;
+                }
+            }
+            let base = cfg.download_dir.unwrap_or_else(downloads_dir);
+            let key = rel.clone().unwrap_or_else(|| name.clone());
+            let dir = match (&batch, &rel) {
+                (Some(b), Some(r)) => match this.batch_dir(b.id, &base, r) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        tracing::warn!("can't create folder for {r}: {e:#}");
+                        let _ = host.send(&peer, ID, "reject", json!({ "streamId": stream, "reason": "cannot write file" })).await;
+                        let why = incoming_failure_text(&peer.name, "write failed");
+                        this.batch_file_done(b.id, key, Outcome::Failed, size, None, Some(why));
+                        return;
+                    }
+                },
+                _ => base,
+            };
             match this.open_part(&dir, &name).await {
                 Ok((part, file)) => {
-                    this.incoming.lock().await.insert(stream, Incoming {
+                    let mut incoming = this.incoming.lock().await;
+                    // Cancelled by the sender while we were asking or creating
+                    // the file: drop it instead of accepting. (The cancel
+                    // handler has already stopped its batch.)
+                    if this.answering.lock().unwrap().remove(&stream).is_some_and(|(_, c)| c) {
+                        drop(incoming);
+                        drop(file);
+                        let _ = tokio::fs::remove_file(&part).await;
+                        tracing::info!(stream = %stream, "offer cancelled by the sender before it was accepted");
+                        return;
+                    }
+                    incoming.insert(stream, Incoming {
                         peer: peer.clone(), name: name.clone(), size, part, file,
-                        hasher: Sha256::new(), _awake: Activity::begin("Receiving a file"), started: Instant::now(), next_seq: 0, received: 0, last_progress: Instant::now(),
+                        hasher: Sha256::new(), _awake: Activity::begin("Receiving a file"), started: Instant::now(),
+                        next_seq: 0, received: 0, last_progress: Instant::now(),
+                        batch: batch.as_ref().map(|b| b.id), key: key.clone(),
                     });
-                    this.progress(stream, "in", &name, &peer, 0, size);
-                    tracing::info!(stream = %stream, peer = %peer.name, bytes = size, "receiving file");
-                    if size >= 20_000_000 {
-                        host.notify(Notice {
-                            title: format!("Receiving from {}", peer.name),
-                            body: format!("{name} ({}). Click to see progress.", human_size(size)),
-                            open_transfers: true,
-                            ..Default::default()
-                        });
+                    drop(incoming);
+                    tracing::info!(stream = %stream, peer = %peer.name, bytes = size, batch = ?batch.as_ref().map(|b| b.id), path = ?rel, "receiving file");
+                    match &batch {
+                        Some(b) => {
+                            let first = matches!(verdict, Verdict::Ask);
+                            this.batch_progress(b.id, &name, 0);
+                            if first && b.bytes >= NOTIFY_START_BYTES {
+                                host.notify(Notice {
+                                    title: format!("Receiving from {}", peer.name),
+                                    body: format!("“{}” ({}, {}). Click to see progress.", b.name, files_word(b.files), human_size(b.bytes)),
+                                    open_transfers: true,
+                                    ..Default::default()
+                                });
+                            }
+                        }
+                        None => {
+                            this.progress(stream, "in", &name, &peer, 0, size);
+                            if size >= NOTIFY_START_BYTES {
+                                host.notify(Notice {
+                                    title: format!("Receiving from {}", peer.name),
+                                    body: format!("{name} ({}). Click to see progress.", human_size(size)),
+                                    open_transfers: true,
+                                    ..Default::default()
+                                });
+                            }
+                        }
                     }
                     let _ = host.send(&peer, ID, "accept", json!({ "streamId": stream })).await;
                 }
                 Err(e) => {
                     tracing::warn!("can't create download file: {e:#}");
                     let _ = host.send(&peer, ID, "reject", json!({ "streamId": stream, "reason": "cannot write file" })).await;
+                    if let Some(b) = &batch {
+                        let why = incoming_failure_text(&peer.name, "write failed");
+                        this.batch_file_done(b.id, key, Outcome::Failed, size, None, Some(why));
+                    }
                 }
             }
         });
@@ -525,9 +1214,12 @@ impl Shared {
         inc.received += data.len() as u64;
         if inc.last_progress.elapsed() >= PROGRESS_EVERY {
             inc.last_progress = Instant::now();
-            let (name, peer, received, size) = (inc.name.clone(), inc.peer.clone(), inc.received, inc.size);
+            let (name, peer, received, size, batch) = (inc.name.clone(), inc.peer.clone(), inc.received, inc.size, inc.batch);
             drop(map);
-            self.progress(stream, "in", &name, &peer, received, size);
+            match batch {
+                Some(b) => self.batch_progress(b, &name, received),
+                None => self.progress(stream, "in", &name, &peer, received, size),
+            }
         }
     }
 
@@ -563,6 +1255,10 @@ impl Shared {
             mb_per_s = format!("{:.1}", inc.size as f64 / secs.max(1e-6) / 1e6),
             "file received"
         );
+        if let Some(b) = inc.batch {
+            self.batch_file_done(b, inc.key, Outcome::Ok, inc.size, Some(dest), None);
+            return;
+        }
         self.progress(stream, "in", &inc.name, &inc.peer, inc.size, inc.size);
         self.finished(stream, "in", &inc.name, true, json!({ "path": dest, "peer": inc.peer.name }));
         if let Some(h) = self.host() {
@@ -579,15 +1275,24 @@ impl Shared {
         drop(inc.file);
         let _ = tokio::fs::remove_file(&inc.part).await;
         tracing::info!(stream = %stream, "incoming transfer aborted: {reason}");
-        self.finished(stream, "in", &inc.name, false, json!({ "error": reason }));
-        if let Some(h) = self.host() {
-            if tell_peer {
-                let _ = h.send(&inc.peer, ID, "cancel", json!({ "streamId": stream, "reason": reason })).await;
+        let Some(h) = self.host() else { return };
+        if tell_peer {
+            let _ = h.send(&inc.peer, ID, "cancel", json!({ "streamId": stream, "reason": reason })).await;
+        }
+        let why = incoming_failure_text(&inc.peer.name, reason);
+        match inc.batch {
+            Some(b) if reason == "cancelled by sender" => self.batch_stop(b, Some(why)),
+            Some(b) => self.batch_file_done(b, inc.key, Outcome::Failed, inc.size, None, Some(why)),
+            None => {
+                self.finished(stream, "in", &inc.name, false, json!({ "error": reason }));
+                h.notify(Notice { title: "File not received".into(), body: format!("{}. {why}", inc.name), reveal: None, ..Default::default() });
             }
-            h.notify(Notice { title: "File not received".into(), body: format!("{}. {}", inc.name, incoming_failure_text(&inc.peer.name, reason)), reveal: None, ..Default::default() });
         }
     }
 
+    /// Drop transfers whose connection is gone. A file of a batch isn't
+    /// counted as failed: the phone re-offers it after reconnecting, and a
+    /// batch whose sender goes quiet is given up by its watchdog.
     async fn drop_incoming(&self, pred: impl Fn(&Incoming) -> bool) {
         let dropped: Vec<(Uuid, Incoming)> = {
             let mut map = self.incoming.lock().await;
@@ -599,7 +1304,9 @@ impl Shared {
                 "incoming transfer dropped (connection gone or plugin stopped); partial file deleted");
             drop(inc.file);
             let _ = tokio::fs::remove_file(&inc.part).await;
-            self.finished(id, "in", &inc.name, false, json!({ "error": "cancelled" }));
+            if inc.batch.is_none() {
+                self.finished(id, "in", &inc.name, false, json!({ "error": "cancelled" }));
+            }
         }
     }
 }
@@ -633,7 +1340,7 @@ impl Plugin for FilesPlugin {
         "Files"
     }
     fn description(&self) -> &str {
-        "Send files in both directions at the full speed of your network, verified end to end. Received files are saved to the folder below."
+        "Send files and folders in both directions at the full speed of your network, verified end to end. Received files are saved to the folder below."
     }
 
     async fn on_attach(&self, host: Arc<dyn PluginHost>) {
@@ -644,6 +1351,7 @@ impl Plugin for FilesPlugin {
         self.shared.cancel_outgoing(|_, _| true);
         self.shared.drop_incoming(|_| true).await;
         self.shared.queues.lock().unwrap().clear();
+        self.shared.batches.lock().unwrap().clear();
         *self.shared.host.lock().unwrap() = None;
     }
 
@@ -681,9 +1389,19 @@ impl Plugin for FilesPlugin {
                 let Some(stream) = stream_id(&body) else { return };
                 tracing::info!(stream = %stream, peer = %peer.name, reason = ?body.get("reason"), "peer sent files.cancel");
                 let pid = peer.id.clone();
+                let batch = self.shared.outgoing.lock().unwrap().get(&stream).filter(|c| c.peer_id == pid).and_then(|c| c.batch);
+                if let Some(b) = batch {
+                    self.shared.batch_stop(b, Some(format!("{} cancelled it.", peer.name)));
+                }
                 self.shared.cancel_outgoing(|id, c| *id == stream && c.peer_id == pid);
                 let inc = {
                     let mut map = self.shared.incoming.lock().await;
+                    // Not accepted yet: remember, so it's dropped, not accepted.
+                    if let Some((p, cancelled)) = self.shared.answering.lock().unwrap().get_mut(&stream) {
+                        if *p == peer.id {
+                            *cancelled = true;
+                        }
+                    }
                     match map.get(&stream) {
                         Some(i) if i.peer.id == peer.id => map.remove(&stream),
                         _ => None,
@@ -691,6 +1409,28 @@ impl Plugin for FilesPlugin {
                 };
                 if let Some(inc) = inc {
                     self.shared.abort_incoming(stream, inc, "cancelled by sender", false).await;
+                }
+                // Any stream of a receiving batch, even one that already
+                // finished or isn't accepted yet: stop the whole batch and
+                // drop whatever of it is still open.
+                let in_batch = self
+                    .shared
+                    .batches
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(_, b)| b.dir == "in" && b.peer_id == peer.id && b.streams.contains(&stream))
+                    .map(|(id, _)| *id);
+                if let Some(b) = in_batch {
+                    self.shared.batch_stop(b, Some(format!("{} cancelled it.", peer.name)));
+                    let open: Vec<(Uuid, Incoming)> = {
+                        let mut map = self.shared.incoming.lock().await;
+                        let ids: Vec<Uuid> = map.iter().filter(|(_, i)| i.batch == Some(b)).map(|(k, _)| *k).collect();
+                        ids.into_iter().filter_map(|s| map.remove(&s).map(|i| (s, i))).collect()
+                    };
+                    for (s, inc) in open {
+                        self.shared.abort_incoming(s, inc, "cancelled by sender", false).await;
+                    }
                 }
             }
             other => tracing::debug!(peer = %peer.id, "ignoring files.{other}"),
@@ -701,9 +1441,11 @@ impl Plugin for FilesPlugin {
         self.shared.on_chunk(peer, stream, seq, data).await;
     }
 
-    /// `send {path, peer?}`: queue a file for one peer (by id or name) or, if
-    /// `peer` is omitted, for every connected peer.
-    /// `cancel {streamId}`: stop an outgoing or incoming transfer.
+    /// `send {path | paths, peer?}`: queue files and folders for one peer (by
+    /// id or name) or, if `peer` is omitted, for every connected peer. More
+    /// than one file, or any folder, goes as one batch per peer.
+    /// `cancel {streamId}`: stop a transfer or a whole batch (by its id).
+    /// `transfers`: recent and running transfers.
     async fn command(&self, cmd: &str, args: Value) -> Result<Value> {
         let host = self.shared.host().ok_or_else(|| anyhow!("files plugin is disabled"))?;
         match cmd {
@@ -712,11 +1454,13 @@ impl Plugin for FilesPlugin {
                 Ok(Value::Array(recent.iter().map(|(_, v)| v.clone()).collect()))
             }
             "send" => {
-                let path = args.get("path").and_then(Value::as_str).ok_or_else(|| anyhow!("missing path"))?;
-                let path = PathBuf::from(path);
-                let meta = tokio::fs::metadata(&path).await.with_context(|| format!("{}", path.display()))?;
-                if !meta.is_file() {
-                    bail!("“{}” is a folder. Only files can be sent.", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+                let paths: Vec<PathBuf> = match (args.get("paths").and_then(Value::as_array), args.get("path").and_then(Value::as_str)) {
+                    (Some(list), _) => list.iter().filter_map(Value::as_str).map(PathBuf::from).collect(),
+                    (None, Some(p)) => vec![PathBuf::from(p)],
+                    (None, None) => bail!("missing path"),
+                };
+                if paths.is_empty() {
+                    bail!("missing path");
                 }
                 let peers = host.peers(ID);
                 let targets: Vec<PeerRef> = match args.get("peer").and_then(Value::as_str) {
@@ -726,18 +1470,25 @@ impl Plugin for FilesPlugin {
                 if targets.is_empty() {
                     bail!("No device is connected. Open ClipSync on your phone, on the same Wi-Fi as this Mac.");
                 }
-                let streams: Vec<Value> = targets
+                let collected = tokio::task::spawn_blocking(move || collect(&paths)).await??;
+                let queued: Vec<Value> = targets
                     .iter()
-                    .map(|p| json!({ "peer": p.name, "streamId": self.shared.enqueue(&p.id, path.clone()) }))
+                    .map(|p| json!({ "peer": p.name, "streamId": self.shared.enqueue_collected(p, &collected) }))
                     .collect();
-                Ok(json!({ "queued": streams }))
+                Ok(json!({
+                    "queued": queued, "name": collected.label, "files": collected.entries.len(), "bytes": collected.bytes,
+                }))
             }
             "cancel" => {
-                let stream = stream_id(&args).ok_or_else(|| anyhow!("missing streamId"))?;
-                self.shared.cancel_outgoing(|id, _| *id == stream);
-                let inc = self.shared.incoming.lock().await.remove(&stream);
+                let id = stream_id(&args).ok_or_else(|| anyhow!("missing streamId"))?;
+                if self.shared.batches.lock().unwrap().contains_key(&id) {
+                    self.shared.cancel_batch(id).await;
+                    return Ok(json!({ "ok": true }));
+                }
+                self.shared.cancel_outgoing(|s, _| *s == id);
+                let inc = self.shared.incoming.lock().await.remove(&id);
                 if let Some(inc) = inc {
-                    self.shared.abort_incoming(stream, inc, "cancelled", true).await;
+                    self.shared.abort_incoming(id, inc, "cancelled", true).await;
                 }
                 Ok(json!({ "ok": true }))
             }
@@ -771,8 +1522,49 @@ mod tests {
     }
 
     #[test]
-    fn sizes() {
-        assert_eq!(human_size(12), "12 B");
-        assert_eq!(human_size(1_500_000), "1.5 MB");
+    fn unique_dirs_keep_dots_in_names() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(unique_dir(d.path(), "my.photos"), d.path().join("my.photos"));
+        std::fs::create_dir(d.path().join("my.photos")).unwrap();
+        assert_eq!(unique_dir(d.path(), "my.photos"), d.path().join("my.photos (1)"));
+    }
+
+    #[test]
+    fn relative_paths_are_sanitized() {
+        assert_eq!(rel_dirs("Photos/2024/a.jpg"), vec!["Photos", "2024"]);
+        assert_eq!(rel_dirs("a.jpg"), Vec::<String>::new());
+        assert_eq!(rel_dirs("../../etc/x"), vec!["etc"]);
+        assert_eq!(rel_dirs("/abs//./sub/../f"), vec!["abs", "sub"]);
+        assert_eq!(rel_dirs("..hidden/f"), vec!["hidden"]);
+        let deep = format!("{}f", "d/".repeat(40));
+        assert_eq!(rel_dirs(&deep).len(), MAX_DEPTH);
+    }
+
+    #[test]
+    fn folders_are_walked_in_order_skipping_hidden_and_links() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("Photos");
+        std::fs::create_dir_all(root.join("b sub")).unwrap();
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/config"), "x").unwrap();
+        std::fs::write(root.join(".DS_Store"), "x").unwrap();
+        std::fs::write(root.join("A.jpg"), "aa").unwrap();
+        std::fs::write(root.join("b sub/c.txt"), "ccc").unwrap();
+        std::os::unix::fs::symlink(root.join("A.jpg"), root.join("link.jpg")).unwrap();
+
+        let c = collect(std::slice::from_ref(&root)).unwrap();
+        let rels: Vec<_> = c.entries.iter().map(|e| e.rel.clone().unwrap()).collect();
+        assert_eq!(rels, vec!["Photos/A.jpg", "Photos/b sub/c.txt"]);
+        assert_eq!((c.label.as_str(), c.bytes, c.is_batch, c.has_folder), ("Photos", 5, true, true));
+
+        // A single file is not a batch; several are, labelled by count.
+        let one = collect(&[root.join("A.jpg")]).unwrap();
+        assert!(!one.is_batch);
+        assert_eq!(one.entries[0].rel, None);
+        let two = collect(&[root.join("A.jpg"), root.join("b sub")]).unwrap();
+        assert_eq!((two.label.as_str(), two.entries.len(), two.is_batch), ("2 items", 2, true));
+
+        assert!(collect(&[root.join("empty")]).unwrap_err().to_string().contains("no files"));
     }
 }

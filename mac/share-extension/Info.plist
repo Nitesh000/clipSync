@@ -28,11 +28,19 @@
 	<dict>
 		<key>NSExtensionAttributes</key>
 		<dict>
+			<!-- Files AND folders. The simple "SupportsFileWithMaxCount" rule
+			     doesn't match folders, so ClipSync was missing from the Share
+			     menu when a folder was selected. Packages (.app, .key, …) are
+			     directories too, so they match as well. -->
 			<key>NSExtensionActivationRule</key>
-			<dict>
-				<key>NSExtensionActivationSupportsFileWithMaxCount</key>
-				<integer>100</integer>
-			</dict>
+			<string>SUBQUERY (
+    extensionItems, $extensionItem,
+    SUBQUERY (
+        $extensionItem.attachments, $attachment,
+        ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url"
+        || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.directory"
+    ).@count >= 1
+).@count >= 1</string>
 		</dict>
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.share-services</string>

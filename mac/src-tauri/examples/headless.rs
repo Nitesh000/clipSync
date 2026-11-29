@@ -9,6 +9,8 @@
 //! (use `--host 10.0.2.2` for the Android emulator).
 //! `--port <n>` fixes the port (default: the last one used, else random).
 //! `--downloads <dir>` sets where received files go (default ~/Downloads).
+//! `--no-fastlane` turns Fast transfer off. With it on, a big transfer makes
+//! this Mac really join the phone's (or emulator's) Wi-Fi Direct network.
 //! Re-pair later without restarting: `clipsync pair --host 10.0.2.2`.
 //! Use a scratch home to keep it apart from your real install:
 //!   CLIPSYNC_HOME=/tmp/clipsync-test CLIPSYNC_DEV_KEYSTORE=1 cargo run --example headless ...
@@ -35,8 +37,10 @@ async fn main() -> anyhow::Result<()> {
         let dir = std::fs::canonicalize(dir)?;
         core.identity().update(|c| c.download_dir = Some(dir))?;
     }
+    let no_fast = args.iter().any(|a| a == "--no-fastlane");
     for p in clipsync_lib::plugins::builtins() {
-        core.add_plugin(p, true).await;
+        let on = !(no_fast && p.id() == "fastlane");
+        core.add_plugin(p, on).await;
     }
     external::sync(&core, &external::plugins_dir()).await;
     let port = core.start().await?;

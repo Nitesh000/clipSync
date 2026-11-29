@@ -298,6 +298,12 @@ async fn corrupt_file_is_discarded() {
 
 /// Phone side of a Mac → phone transfer: accept, collect, verify.
 async fn receive_file(p: &mut Phone) -> (String, Vec<u8>) {
+    let (offer, data) = receive_offered_file(p).await;
+    (offer["name"].as_str().unwrap().to_owned(), data)
+}
+
+/// Like [`receive_file`], returning the whole offer body.
+async fn receive_offered_file(p: &mut Phone) -> (Value, Vec<u8>) {
     let offer = p.expect("files", "offer").await;
     let stream: Uuid = offer.body["streamId"].as_str().unwrap().parse().unwrap();
     p.send("files", "accept", json!({ "streamId": stream })).await;
@@ -312,7 +318,7 @@ async fn receive_file(p: &mut Phone) -> (String, Vec<u8>) {
             }
             Plain::Envelope(e) if e.ns == "files" && e.ty == "done" => {
                 assert_eq!(e.body["sha256"], sha256_hex(&got));
-                return (offer.body["name"].as_str().unwrap().to_owned(), got);
+                return (offer.body, got);
             }
             _ => {}
         }
@@ -499,6 +505,329 @@ async fn reoffer_after_drop_is_accepted() {
     assert_eq!(rec["bytes"], data.len() as u64);
     assert_eq!(rec["total"], data.len() as u64);
     assert!(rec["startedAt"].as_i64().unwrap() <= rec["finishedAt"].as_i64().unwrap());
+}
+
+// ---- folders and batches ----
+
+/// Answers every prompt with `accept` and counts them.
+#[derive(Default)]
+struct CountingUi {
+    asked: std::sync::atomic::AtomicUsize,
+    notices: std::sync::Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl clipsync_lib::core::UiBridge for CountingUi {
+    async fn confirm(&self, _title: &str, _message: &str) -> bool {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        true
+    }
+    fn notify(&self, n: clipsync_lib::plugin::Notice) {
+        self.notices.lock().unwrap().push(n.title);
+    }
+}
+
+async fn start_asking_mac(ui: Arc<CountingUi>) -> Mac {
+    let home = tempfile::tempdir().unwrap();
+    let downloads = tempfile::tempdir().unwrap();
+    let mut opts = CoreOptions::new(ui);
+    opts.dir = home.path().into();
+    opts.keys = Arc::new(MemoryStore::default());
+    opts.advertise = false;
+    opts.bind = Ipv4Addr::LOCALHOST.into();
+    opts.port = Some(0);
+    let core = Core::new(opts).unwrap();
+    core.identity()
+        .update(|c| {
+            c.download_dir = Some(downloads.path().into());
+            c.files_auto_accept = false;
+        })
+        .unwrap();
+    let clip = Arc::new(MemoryClipboard::default());
+    core.add_plugin(Arc::new(FilesPlugin::new()), true).await;
+    let port = core.start().await.unwrap();
+    Mac { core, port, clip, downloads, _home: home }
+}
+
+/// Phone side: offer one file of a batch and stream it.
+async fn phone_sends(p: &mut Phone, batch: &Value, path: &str, data: &[u8]) {
+    let stream = Uuid::new_v4();
+    let name = path.rsplit('/').next().unwrap();
+    p.send("files", "offer", json!({
+        "streamId": stream, "name": name, "size": data.len(), "mime": "", "path": path, "batch": batch,
+    }))
+    .await;
+    let acc = p.expect("files", "accept").await;
+    assert_eq!(acc.body["streamId"], stream.to_string());
+    for (seq, chunk) in data.chunks(64 * 1024).enumerate() {
+        p.send_plain(Plain::Chunk { stream, seq: seq as u32, data: Bytes::copy_from_slice(chunk) }).await;
+    }
+    p.send("files", "done", json!({ "streamId": stream, "sha256": sha256_hex(data) })).await;
+}
+
+async fn transfer_record(mac: &Mac, id: Uuid, done: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..200 {
+        let list = mac.core.plugin_command("files", "transfers", json!({})).await.unwrap();
+        if let Some(r) = list.as_array().unwrap().iter().find(|r| r["streamId"] == id.to_string() && done(r)) {
+            return r.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no matching transfer record for {id}");
+}
+
+#[tokio::test]
+async fn folder_from_phone_to_mac_asks_once_and_keeps_structure() {
+    let ui = Arc::new(CountingUi::default());
+    let mac = start_asking_mac(ui.clone()).await;
+    let mut p = pair_and_connect(&mac, all_plugins()).await;
+    // "Photos" already exists, so the batch lands in "Photos (1)".
+    std::fs::create_dir(mac.downloads.path().join("Photos")).unwrap();
+    let asked_before = ui.asked.load(std::sync::atomic::Ordering::SeqCst); // pairing asks too
+
+    let id = Uuid::new_v4();
+    let a: Vec<u8> = (0..150_000u32).map(|i| (i % 253) as u8).collect();
+    let batch = json!({ "id": id, "name": "Photos", "files": 3, "bytes": a.len() + 6 });
+    phone_sends(&mut p, &batch, "Photos/a.jpg", &a).await;
+    phone_sends(&mut p, &batch, "Photos/2024/../x/b.txt", b"bbb").await;
+    phone_sends(&mut p, &batch, "Photos/a.jpg", b"dup").await;
+
+    let rec = transfer_record(&mac, id, |r| r["ok"] == true).await;
+    let root = mac.downloads.path().join("Photos (1)");
+    assert_eq!(std::fs::read(root.join("a.jpg")).unwrap(), a);
+    assert_eq!(std::fs::read(root.join("2024/x/b.txt")).unwrap(), b"bbb");
+    assert_eq!(std::fs::read(root.join("a (1).jpg")).unwrap(), b"dup");
+    assert_eq!(ui.asked.load(std::sync::atomic::Ordering::SeqCst) - asked_before, 1, "one prompt per batch");
+    assert_eq!((rec["batch"].as_bool(), rec["files"].as_u64(), rec["filesDone"].as_u64()), (Some(true), Some(3), Some(3)));
+    assert_eq!(rec["detail"]["path"], root.to_string_lossy().as_ref());
+    // One notification for the whole batch.
+    for _ in 0..50 {
+        if !ui.notices.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(*ui.notices.lock().unwrap(), vec!["Received from Pixel 8".to_owned()]);
+}
+
+/// A sender that leaves the top folder out of `path` still gets a folder,
+/// named after the batch; loose files of a multi-file share (no `path`)
+/// stay flat.
+#[tokio::test]
+async fn folder_without_top_dir_in_path_uses_the_batch_name() {
+    let mac = start_mac().await;
+    let mut p = pair_and_connect(&mac, all_plugins()).await;
+    let id = Uuid::new_v4();
+    let batch = json!({ "id": id, "name": "Camera", "files": 2, "bytes": 6 });
+    phone_sends(&mut p, &batch, "IMG_1.jpg", b"one").await;
+    phone_sends(&mut p, &batch, "2024/IMG_2.jpg", b"two").await;
+    transfer_record(&mac, id, |r| r["ok"] == true).await;
+    assert_eq!(dir_names(mac.downloads.path()), vec!["2024/", "2024/IMG_2.jpg", "Camera/", "Camera/IMG_1.jpg"]);
+}
+
+#[tokio::test]
+async fn batch_offers_after_a_cancel_are_refused() {
+    let mac = start_mac().await;
+    let mut p = pair_and_connect(&mac, all_plugins()).await;
+    let id = Uuid::new_v4();
+    let batch = json!({ "id": id, "name": "2 items", "files": 2, "bytes": 8 });
+    let s1 = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s1, "name": "a.txt", "size": 4, "mime": "", "batch": batch })).await;
+    p.expect("files", "accept").await;
+    // The Mac user cancels the whole batch from the Transfers window.
+    mac.core.plugin_command("files", "cancel", json!({ "streamId": id })).await.unwrap();
+    let c = p.expect("files", "cancel").await;
+    assert_eq!(c.body["streamId"], s1.to_string());
+    let s2 = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s2, "name": "b.txt", "size": 4, "mime": "", "batch": batch })).await;
+    let r = p.expect("files", "reject").await;
+    assert_eq!((r.body["streamId"].as_str(), r.body["reason"].as_str()), (Some(s2.to_string().as_str()), Some("cancelled")));
+    let rec = transfer_record(&mac, id, |r| r["ok"] == false).await;
+    assert_eq!(rec["detail"]["error"], "Cancelled");
+    assert_eq!(std::fs::read_dir(mac.downloads.path()).unwrap().count(), 0, "partial file removed");
+}
+
+#[tokio::test]
+async fn folder_from_mac_to_phone_is_one_batch() {
+    let mac = start_mac().await;
+    let mut p = pair_and_connect(&mac, all_plugins()).await;
+    let src = tempfile::tempdir().unwrap();
+    let root = src.path().join("Trip");
+    std::fs::create_dir_all(root.join("day 2")).unwrap();
+    std::fs::write(root.join("b.txt"), b"second").unwrap();
+    std::fs::write(root.join("A.txt"), b"first").unwrap();
+    std::fs::write(root.join("day 2/c.txt"), b"third").unwrap();
+    std::fs::write(root.join(".DS_Store"), b"skip me").unwrap();
+
+    let r = mac.core.plugin_command("files", "send", json!({ "paths": [root] })).await.unwrap();
+    assert_eq!((r["name"].as_str(), r["files"].as_u64(), r["bytes"].as_u64()), (Some("Trip"), Some(3), Some(16)));
+    let id: Uuid = r["queued"][0]["streamId"].as_str().unwrap().parse().unwrap();
+
+    let mut got = Vec::new();
+    for _ in 0..3 {
+        let (offer, data) = receive_offered_file(&mut p).await;
+        assert_eq!(offer["batch"]["id"], id.to_string());
+        assert_eq!((offer["batch"]["files"].as_u64(), offer["batch"]["bytes"].as_u64()), (Some(3), Some(16)));
+        got.push((offer["path"].as_str().unwrap().to_owned(), data));
+    }
+    assert_eq!(got, vec![
+        ("Trip/A.txt".to_owned(), b"first".to_vec()),
+        ("Trip/b.txt".to_owned(), b"second".to_vec()),
+        ("Trip/day 2/c.txt".to_owned(), b"third".to_vec()),
+    ]);
+    let rec = transfer_record(&mac, id, |r| r["ok"] == true).await;
+    assert_eq!((rec["filesDone"].as_u64(), rec["bytes"].as_u64()), (Some(3), Some(16)));
+}
+
+#[tokio::test]
+async fn declining_a_batch_stops_the_rest() {
+    let mac = start_mac().await;
+    let mut p = pair_and_connect(&mac, all_plugins()).await;
+    let src = tempfile::tempdir().unwrap();
+    let files: Vec<_> = (0..3).map(|i| src.path().join(format!("{i}.txt"))).collect();
+    for f in &files {
+        std::fs::write(f, b"x").unwrap();
+    }
+    let r = mac.core.plugin_command("files", "send", json!({ "paths": files })).await.unwrap();
+    let id: Uuid = r["queued"][0]["streamId"].as_str().unwrap().parse().unwrap();
+    assert_eq!(r["name"], "3 items");
+
+    let offer = p.expect("files", "offer").await;
+    assert!(offer.body.get("path").is_none(), "loose files carry no path");
+    p.send("files", "reject", json!({ "streamId": offer.body["streamId"], "reason": "declined" })).await;
+    p.expect_none("files", "offer", Duration::from_millis(400)).await;
+    let rec = transfer_record(&mac, id, |r| r["ok"] == false).await;
+    assert_eq!(rec["detail"]["error"], "Pixel 8 declined the file.");
+}
+
+/// Answers prompts with `accept`, slowly (a user taking a moment).
+struct SlowUi;
+
+#[async_trait::async_trait]
+impl clipsync_lib::core::UiBridge for SlowUi {
+    async fn confirm(&self, _title: &str, _message: &str) -> bool {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        true
+    }
+    fn notify(&self, _n: clipsync_lib::plugin::Notice) {}
+}
+
+fn dir_names(dir: &std::path::Path) -> Vec<String> {
+    let mut v: Vec<String> = walk_names(dir);
+    v.sort();
+    v
+}
+
+fn walk_names(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flat_map(|e| {
+            let e = e.unwrap();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if e.file_type().unwrap().is_dir() {
+                let mut sub: Vec<String> = walk_names(&e.path()).into_iter().map(|n| format!("{name}/{n}")).collect();
+                sub.push(format!("{name}/"));
+                sub
+            } else {
+                vec![name]
+            }
+        })
+        .collect()
+}
+
+/// The phone cancels a batch file while the Mac is still asking: the Mac
+/// must not accept it afterwards, nor leave a .part behind.
+#[tokio::test]
+async fn cancel_before_accept_drops_the_offer_and_the_batch() {
+    let home = tempfile::tempdir().unwrap();
+    let downloads = tempfile::tempdir().unwrap();
+    let mut opts = CoreOptions::new(Arc::new(SlowUi));
+    opts.dir = home.path().into();
+    opts.keys = Arc::new(MemoryStore::default());
+    opts.advertise = false;
+    opts.bind = Ipv4Addr::LOCALHOST.into();
+    opts.port = Some(0);
+    let core = Core::new(opts).unwrap();
+    core.identity()
+        .update(|c| {
+            c.download_dir = Some(downloads.path().into());
+            c.files_auto_accept = false;
+        })
+        .unwrap();
+    core.add_plugin(Arc::new(FilesPlugin::new()), true).await;
+    let port = core.start().await.unwrap();
+    let mac = Mac { core, port, clip: Arc::new(MemoryClipboard::default()), downloads, _home: home };
+    let mut p = pair_and_connect(&mac, all_plugins()).await;
+
+    let id = Uuid::new_v4();
+    let batch = json!({ "id": id, "name": "BigOut", "files": 2, "bytes": 8 });
+    let s1 = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s1, "name": "v0.bin", "size": 4, "mime": "", "path": "BigOut/v0.bin", "batch": batch })).await;
+    p.send("files", "cancel", json!({ "streamId": s1, "reason": "cancelled by user" })).await;
+    p.expect_none("files", "accept", Duration::from_millis(800)).await;
+    let rec = transfer_record(&mac, id, |r| r["ok"] == false).await;
+    assert_eq!(rec["detail"]["error"], "Pixel 8 cancelled it.");
+    let left = dir_names(mac.downloads.path());
+    assert!(left.iter().all(|n| !n.ends_with(".part")), "no partial file: {left:?}");
+}
+
+/// The phone's cancel names a file of the batch that already finished
+/// (it raced the next offer): the next, open file must still be dropped
+/// and the batch closed.
+#[tokio::test]
+async fn cancel_for_a_finished_batch_file_stops_the_batch() {
+    let mac = start_mac().await;
+    let mut p = pair_and_connect(&mac, all_plugins()).await;
+    let id = Uuid::new_v4();
+    let batch = json!({ "id": id, "name": "BigOut", "files": 3, "bytes": 12 });
+    let s1 = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s1, "name": "v0.bin", "size": 4, "mime": "", "path": "BigOut/v0.bin", "batch": batch })).await;
+    p.expect("files", "accept").await;
+    p.send_plain(Plain::Chunk { stream: s1, seq: 0, data: Bytes::from_static(b"v0v0") }).await;
+    p.send("files", "done", json!({ "streamId": s1, "sha256": sha256_hex(b"v0v0") })).await;
+    let s2 = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s2, "name": "v1.bin", "size": 4, "mime": "", "path": "BigOut/v1.bin", "batch": batch })).await;
+    p.expect("files", "accept").await;
+    p.send("files", "cancel", json!({ "streamId": s1, "reason": "cancelled by user" })).await;
+
+    let rec = transfer_record(&mac, id, |r| r["ok"] == false).await;
+    assert_eq!(rec["filesDone"], 1);
+    let mut left = Vec::new();
+    for _ in 0..100 {
+        left = dir_names(mac.downloads.path());
+        if !left.iter().any(|n| n.ends_with(".part")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(left, vec!["BigOut/", "BigOut/v0.bin"]);
+    // Later offers of the batch are refused.
+    let s3 = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s3, "name": "v2.bin", "size": 4, "mime": "", "path": "BigOut/v2.bin", "batch": batch })).await;
+    assert_eq!(p.expect("files", "reject").await.body["reason"], "cancelled");
+}
+
+#[tokio::test]
+async fn cancelling_a_sending_batch_tells_the_phone() {
+    let mac = start_mac().await;
+    let mut p = pair_and_connect(&mac, all_plugins()).await;
+    let src = tempfile::tempdir().unwrap();
+    let root = src.path().join("Album");
+    std::fs::create_dir(&root).unwrap();
+    for i in 0..3 {
+        std::fs::write(root.join(format!("{i}.jpg")), b"jpg").unwrap();
+    }
+    let r = mac.core.plugin_command("files", "send", json!({ "paths": [root] })).await.unwrap();
+    let id: Uuid = r["queued"][0]["streamId"].as_str().unwrap().parse().unwrap();
+
+    // The phone is still deciding when the Mac user cancels the whole batch.
+    let offer = p.expect("files", "offer").await;
+    mac.core.plugin_command("files", "cancel", json!({ "streamId": id })).await.unwrap();
+    let c = p.expect("files", "cancel").await;
+    assert_eq!(c.body["streamId"], offer.body["streamId"]);
+    p.expect_none("files", "offer", Duration::from_millis(400)).await;
+    let rec = transfer_record(&mac, id, |r| r["ok"] == false).await;
+    assert_eq!(rec["detail"]["error"], "Cancelled");
 }
 
 // ---- fastlane (the "hotspot" is loopback; Wi-Fi is a fake) ----

@@ -27,9 +27,18 @@ pub fn socket_path() -> PathBuf {
     if p.as_os_str().len() < 100 {
         p
     } else {
+        // Too long for a Unix socket path. Fall back to /tmp, unique per
+        // data folder so two instances with different CLIPSYNC_HOMEs don't
+        // collide. The CLI (cli/src/main.rs) computes the same name.
         // SAFETY: getuid has no preconditions.
-        PathBuf::from(format!("/tmp/clipsync-{}.sock", unsafe { libc_getuid() }))
+        PathBuf::from(format!("/tmp/clipsync-{}-{:08x}.sock", unsafe { libc_getuid() }, short_hash(p.as_os_str().as_encoded_bytes())))
     }
+}
+
+/// FNV-1a, folded to 32 bits. Stable across builds (unlike `DefaultHasher`).
+pub fn short_hash(bytes: &[u8]) -> u32 {
+    let h = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3));
+    (h ^ (h >> 32)) as u32
 }
 
 extern "C" {

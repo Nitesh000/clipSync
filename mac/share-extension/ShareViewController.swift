@@ -1,8 +1,8 @@
 // ClipSync Share extension: adds "ClipSync" to the macOS Share menu.
 //
-// It does no networking itself. It hands the shared files to ClipSync.app
-// (the app it's embedded in) exactly like "Open With → ClipSync", and the
-// app sends them to the connected phone. The extension is sandboxed (all app
+// It does no networking itself. It hands the shared files and folders to
+// ClipSync.app (the app it's embedded in) exactly like "Open With →
+// ClipSync"; the app then asks which device to send them to. The extension is sandboxed (all app
 // extensions must be); the app is not, so it can read the files it's given.
 import Cocoa
 import UniformTypeIdentifiers
@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 final class ShareViewController: NSViewController {
     override func loadView() {
         // Nothing to show: the hand-off takes a fraction of a second, and the
-        // app shows progress in its Transfers window.
+        // app shows its "Send to…" picker, then progress.
         view = NSView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
     }
 
@@ -25,7 +25,7 @@ final class ShareViewController: NSViewController {
         let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
         var urls: [URL] = []
         for item in items {
-            for provider in item.attachments ?? [] where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            for provider in item.attachments ?? [] {
                 if let url = await Self.fileURL(from: provider) {
                     urls.append(url)
                 }
@@ -48,9 +48,20 @@ final class ShareViewController: NSViewController {
         extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
     }
 
+    /// The file or folder an attachment stands for. Finder offers files as
+    /// public.file-url; a folder may come only as public.folder/directory.
     private static func fileURL(from provider: NSItemProvider) async -> URL? {
+        for type in [UTType.fileURL, .folder, .directory] where provider.hasItemConformingToTypeIdentifier(type.identifier) {
+            if let url = await load(provider, type: type), url.isFileURL {
+                return url
+            }
+        }
+        return nil
+    }
+
+    private static func load(_ provider: NSItemProvider, type: UTType) async -> URL? {
         await withCheckedContinuation { cont in
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+            provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, _ in
                 if let url = item as? URL {
                     cont.resume(returning: url)
                 } else if let data = item as? Data {
