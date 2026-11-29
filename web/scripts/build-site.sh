@@ -23,6 +23,11 @@ if [ -d "$web/assets/screenshots" ]; then
     cp "$f" "$out/assets/$rel"
   done
 fi
+# Give the stylesheet and script a new URL whenever they change, so browsers
+# and Cloudflare (which caches them for hours) never pair new pages with old CSS.
+v="$(cat "$out/css/site.css" "$out/js/site.js" | cksum | cut -d' ' -f1)"
+find "$out" -name '*.html' -exec sed -i.bak -e "s|site\.css\"|site.css?v=$v\"|g" -e "s|site\.js\"|site.js?v=$v\"|g" {} +
+find "$out" -name '*.html.bak' -delete
 touch "$out/.nojekyll"
 echo "Built site in $out"
 
