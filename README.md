@@ -1,114 +1,112 @@
-<p align="center">
-  <img src="web/assets/logo.svg" width="112" alt="ClipSync">
-</p>
+<div align="center">
 
-<h1 align="center">ClipSync</h1>
+<img src="web/assets/logo.svg" width="120" alt="ClipSync logo">
 
-<p align="center">
-  Shared clipboard and fast file transfer between your Android phone and your Mac.<br>
-  Private, encrypted end to end, no account.<br>
-  <a href="https://clipsync.thecodingant.in">Website</a> ·
-  <a href="https://github.com/Nitesh000/clipsync/releases">Download</a> ·
-  <a href="https://clipsync.thecodingant.in/privacy">Privacy</a> ·
-  <a href="https://ko-fi.com/nitesh000">Support on Ko-fi ♥</a>
-</p>
+# ClipSync
 
----
+**Your Android phone and your Mac, finally on speaking terms.**
 
-- **Instant clipboard.** Copy on your Mac and it's on your phone. From the phone it's one tap: a Quick Settings tile, the notification button or Share → ClipSync.
-- **Fast files and folders.** Any file or folder, any size, either way, verified with SHA-256. Like AirDrop, you pick the device first, then watch the progress. For files over 100 MB, Fast transfer opens a direct Wi-Fi Direct link so data skips your router.
-- **Private by design.** Local network only, AES-256-GCM with a key per paired device, no servers, no analytics.
-- **For power users.** A `clipsync` CLI and drop-in extensions in any language.
+Copy on one, paste on the other. Send files and folders either way at the full speed of your network.<br>
+Private, encrypted end to end, no account.
 
-## Install
+[![Mac release](https://img.shields.io/github/v/release/Nitesh000/clipSync?filter=v*&label=Mac&logo=apple&color=3b82f6)](https://github.com/Nitesh000/clipSync/releases)
+[![Android release](https://img.shields.io/github/v/release/Nitesh000/clipSync?filter=android-v*&label=Android&logo=android&color=0d9488)](https://github.com/Nitesh000/clipSync/releases)
+![macOS 13+](https://img.shields.io/badge/macOS-13%2B-555)
+![Android 10+](https://img.shields.io/badge/Android-10%2B-555)
+
+[**Website**](https://clipsync.thecodingant.in) · [**Download**](https://github.com/Nitesh000/clipSync/releases) · [How it works](https://clipsync.thecodingant.in/how-it-works/) · [Privacy](https://clipsync.thecodingant.in/privacy)
+
+</div>
+
+<br>
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 📋 Instant clipboard
+Copy on your Mac and it's on your phone, no tap needed. From the phone it's one tap: the Quick Settings tile, the notification button or Share → ClipSync. Password-manager copies are never sent.
+
+</td>
+<td width="50%" valign="top">
+
+### ⚡ Fast files and folders
+Any file or folder, any size, either way. Pick the device first, like AirDrop. Every file is checked with SHA-256, and big transfers take a direct Wi-Fi link that skips your router.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### 🔒 Private by design
+Local network only. AES-256-GCM with a key unique to each paired device. No servers, no accounts, no analytics, no ads.
+
+</td>
+<td width="50%" valign="top">
+
+### 🛠️ Power-user friendly
+A `clipsync` command-line tool for scripts and build pipelines, and drop-in extensions in any language.
+
+</td>
+</tr>
+</table>
+
+## 📦 Install
 
 ### Mac
 
-macOS 13 or later, Apple silicon and Intel.
+Homebrew keeps ClipSync updated and adds the `clipsync` command:
 
-**With Homebrew** (recommended: it keeps ClipSync updated and puts the `clipsync` CLI on your PATH):
+```sh
+brew tap nitesh000/tap
+brew install --cask clipsync
+```
 
-1. Add the ClipSync tap. A tap is a third-party package source, here [Nitesh000/homebrew-tap](https://github.com/Nitesh000/homebrew-tap). You only do this once.
+Or download `ClipSync_<version>_universal.dmg` from [Releases](https://github.com/Nitesh000/clipSync/releases) and drag ClipSync to Applications.
 
-   ```sh
-   brew tap nitesh000/tap
-   ```
+<details>
+<summary><b>macOS says “ClipSync Not Opened”?</b></summary>
 
-2. Install ClipSync:
+<br>
 
-   ```sh
-   brew install --cask clipsync
-   ```
+ClipSync isn't notarized by Apple yet, so macOS asks the first time. Click **Done**, then either:
 
-Later, `brew upgrade --cask clipsync` updates it and `brew uninstall --cask clipsync` removes it.
-
-**Or download it:** get `ClipSync_<version>_universal.dmg` from [Releases](https://github.com/Nitesh000/clipsync/releases), open it and drag ClipSync to Applications.
-
-#### "ClipSync Not Opened" on first launch
-
-ClipSync isn't notarized by Apple yet, so the first time you open it macOS says *Apple could not verify "ClipSync" is free of malware*. Click **Done**, then allow it with either option:
-
-- **System Settings:** open **System Settings → Privacy & Security**, scroll down to *"ClipSync" was blocked to protect your Mac*, click **Open Anyway** and confirm with your password.
-- **Terminal:**
+- open **System Settings → Privacy & Security** and click **Open Anyway**, or
+- run this in Terminal:
 
   ```sh
   xattr -dr com.apple.quarantine /Applications/ClipSync.app
   ```
 
-After that ClipSync opens normally. You may need to do this again after installing a new version.
+You may need to do this again after an update. If your firewall asks whether ClipSync can accept incoming connections, click **Allow**, or your phone can't reach your Mac.
+
+</details>
 
 ### Android
 
-Android 10 or later: download `ClipSync-<version>.apk` from [Releases](https://github.com/Nitesh000/clipsync/releases).
+Download `ClipSync-<version>.apk` from [Releases](https://github.com/Nitesh000/clipSync/releases) and open it on your phone. Requires Android 10 or newer.
 
-## Repository layout
+## 🚀 Get started
 
-| Path | What |
+1. **Pair:** on the Mac, choose **Pair New Device…** in the menu bar and scan the QR code with ClipSync on your phone.
+2. **Allow** the pairing on the Mac. Your devices now reconnect on their own whenever they share a Wi-Fi network.
+3. **Copy, paste and share.** Send files with **Share → ClipSync** on either device. On Android, send folders with **Send → Folder…** in the app.
+
+## 🧑‍💻 For developers
+
+| | |
 |---|---|
-| [`mac/`](mac/) | Mac menu-bar app: Rust core + Tauri 2 shell, the `clipsync` CLI, the Homebrew cask. Start with [`mac/README.md`](mac/README.md). |
-| [`app/`](app/) | Android app: Kotlin + Jetpack Compose (Gradle project root). |
-| [`web/`](web/) | Product and brand docs, the website (`web/site/`) and shared assets (`web/assets/`). |
-| [`.github/workflows/`](.github/workflows/) | Release and deploy automation. |
+| [`mac/`](mac/) | Menu-bar app: Rust core, Tauri 2 shell, `clipsync` CLI, Homebrew cask |
+| [`app/`](app/) | Android app: Kotlin and Jetpack Compose |
+| [`web/`](web/) | Website, brand assets and product docs |
 
-The wire protocol is documented in [`mac/PROTOCOL-NOTES.md`](mac/PROTOCOL-NOTES.md). Build, signing and store details are in [`web/instructions/BUILD.md`](web/instructions/BUILD.md).
+Building, signing and releasing both apps: [`web/instructions/BUILD.md`](web/instructions/BUILD.md) · Wire protocol: [`mac/PROTOCOL-NOTES.md`](mac/PROTOCOL-NOTES.md)
 
-## Releasing
+---
 
-| What | How | Workflow |
-|---|---|---|
-| Mac app + Homebrew | Bump `version` in `mac/src-tauri/tauri.conf.json` (and both `Cargo.toml`s), then push tag `vX.Y.Z` | [`release-mac.yml`](.github/workflows/release-mac.yml): tests, universal DMG, GitHub Release, updates `Casks/clipsync.rb` in [Nitesh000/homebrew-tap](https://github.com/Nitesh000/homebrew-tap) |
-| Android app | Bump `versionName`/`versionCode` in `app/app/build.gradle.kts`, then push tag `android-vX.Y.Z` | [`release-android.yml`](.github/workflows/release-android.yml): tests, lint, signed APK + AAB, GitHub Release, optional Play internal track |
-| Website | Push changes under `web/site/` or `web/assets/` to `main` | Netlify rebuilds on push; [`pages.yml`](.github/workflows/pages.yml) deploys to GitHub Pages |
+<div align="center">
 
-```sh
-git tag v0.2.0 && git push origin v0.2.0                  # Mac
-git tag android-v0.2.0 && git push origin android-v0.2.0  # Android
-```
+ClipSync is free, with no ads, accounts or tracking.<br>
+If it saves you time, you can [**support its development on Ko-fi ♥**](https://ko-fi.com/nitesh000)
 
-### Repository secrets
-
-| Secret | Needed for |
-|---|---|
-| `TAP_GITHUB_TOKEN` | Updating the Homebrew tap (fine-grained PAT, Contents read/write on `Nitesh000/homebrew-tap`) |
-| `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | *Optional.* Developer ID signing and notarization. Without them the Mac app is ad-hoc signed. |
-| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Signing the Android release. Without them the APK is unsigned. |
-| `PLAY_SERVICE_ACCOUNT_JSON` | *Optional.* Uploading the AAB to Google Play's internal track |
-
-## Website
-
-```sh
-sh web/scripts/build-site.sh --serve   # http://localhost:8000
-```
-
-The site is hosted in two places, built from the same files:
-
-| Host | URL | Setup |
-|---|---|---|
-| Netlify | https://clipsync.thecodingant.in (the custom domain) | Build command `sh web/scripts/build-site.sh`, publish directory `web/_site`. Add the domain in Netlify and point DNS at it. |
-| GitHub Pages | https://nitesh000.github.io/clipsync/ | Settings → Pages → Source **GitHub Actions**. Deployed by [`pages.yml`](.github/workflows/pages.yml). |
-
-All links in the site are relative, so it works at a domain root and in a subfolder. Canonical and share (Open Graph) URLs point at the custom domain.
-
-## Support
-
-ClipSync is free, with no ads, accounts or tracking. If it saves you time, you can [support its development on Ko-fi](https://ko-fi.com/nitesh000).
+</div>

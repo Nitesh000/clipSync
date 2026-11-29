@@ -290,7 +290,17 @@ The workflow decodes the keystore to `app/release.jks` and writes `app/keystore.
 
 ## Website
 
-- Not built yet. The source material is in this folder.
+- **Source:** static HTML/CSS/JS in `web/site/` (home, `how-it-works/`, `privacy/`, `404.html`). No framework, no npm.
+- **Build:** `sh web/scripts/build-site.sh` copies `web/site/` and the shared `web/assets/` into `web/_site/` (git-ignored). Add `--serve` for a preview at http://localhost:8000.
+- **Check:** `python3 web/scripts/check-links.py web/_site` fails on any broken internal link or anchor.
+- **Hosting:** the same build is served in two places.
+
+  | Host | URL | Setup |
+  |---|---|---|
+  | Netlify | https://clipsync.thecodingant.in (the custom domain) | `netlify.toml` (repo root and `web/`) sets the build command and publish directory. Add the domain in Netlify and point DNS at it. |
+  | GitHub Pages | https://nitesh000.github.io/clipsync/ | Settings → Pages → Source **GitHub Actions**; deployed by `.github/workflows/pages.yml` on pushes to `main`. |
+
+- All links are relative, so the site works at a domain root and in a subfolder. Canonical and Open Graph URLs point at the custom domain.
 - **Assets** in `assets/`:
   - `logo.svg`: the master.
   - `logo-{16,32,180,192,512,1024}.png`: favicons, apple-touch-icon, PWA and store sizes.
