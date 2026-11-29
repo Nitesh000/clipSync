@@ -311,8 +311,8 @@
     </div>
 
     <div class="center">
-      <div class="big-number">1.0–1.2 GB/s</div>
-      <p class="muted" style="margin-top:10px">Gigabytes per second (about 8–10 Gbit/s): ClipSync's transfer engine on a Mac, encryption included. Far faster than the Wi-Fi between a phone and a Mac.</p>
+      <div class="big-number">1+ Gb/s</div>
+      <p class="muted" style="margin-top:10px">Over 1000 Mb/s between a real phone and Mac, using Fast transfer on files over 100 MB. The Mac's engine alone handles about 1 GB/s (8–10 Gb/s) with encryption, so Wi-Fi is the only limit.</p>
     </div>
 
     <div class="stats">
@@ -398,12 +398,12 @@
   </div>
 </section>
 
-<!-- ================= BATTERY ================= -->
-<section id="battery">
+<!-- ================= RESOURCES ================= -->
+<section id="resources">
   <div class="wrap">
     <div class="section-head">
-      <div class="eyebrow">Battery and resources</div>
-      <h2>Leave it on all day.</h2>
+      <div class="eyebrow">Resources</div>
+      <h2>Quiet in the background.</h2>
       <p>ClipSync does nothing when there's nothing to do. No polling, no busy loops, just one tiny keep-alive ping a minute.</p>
     </div>
     <div class="stats">
@@ -429,7 +429,7 @@
         </ul>
       </div>
     </div>
-    <p class="footnote">Mac figures measured on Apple silicon. We'll publish phone battery use once it's been measured over a full day on real devices.</p>
+    <p class="footnote">Mac figures measured on Apple silicon.</p>
   </div>
 </section>
 
@@ -589,7 +589,6 @@
       <details><summary>Can it send folders?</summary><p>Yes. On the Mac, share or drop a folder. On Android, use Send → Folder… in the app. It arrives with its subfolders intact, at full speed, with one prompt and one notification for the whole folder.</p></details>
       <details><summary>Why can a folder I share from my phone's file manager arrive as loose files?</summary><p>Most file managers share a folder's files one by one, without the folder itself. ClipSync rebuilds the folder when the files come from several subfolders, but a folder with no subfolders arrives as loose files. To always keep the folder, open ClipSync and use <b>Send → Folder…</b>. It uses Android's own folder picker, which gives ClipSync access to just that folder, only until it's sent. Single files and several files work fine from the share sheet.</p><p>Android doesn't allow picking all of Internal storage or the Download folder itself; pick a folder inside them.</p></details>
       <details><summary>Does it sync images on the clipboard?</summary><p>Not yet. Text only, up to 1 MB.</p></details>
-      <details><summary>Does it drain my battery?</summary><p>It's designed not to. The Mac idles with no wakeups, and the phone sends only a tiny keep-alive once a minute, with discovery rationed while the app is closed.</p></details>
       <details><summary>My phone can't find my Mac.</summary><p>Both must be on the same Wi-Fi. If the Mac's firewall is on, make sure ClipSync is allowed to accept incoming connections (System Settings → Network → Firewall). Some routers block device discovery ("client isolation"); use "Connect by IP address" with the address shown in the Mac's Devices window.</p></details>
       <details><summary>macOS says “ClipSync Not Opened”. Is it safe?</summary><p>ClipSync isn't notarized by Apple yet, so macOS can't verify it the first time. Click Done, then go to System Settings → Privacy &amp; Security and click Open Anyway, or run <code>xattr -dr com.apple.quarantine /Applications/ClipSync.app</code> in Terminal. You may need to do this again after an update.</p></details>
       <details><summary>What happens if the connection drops mid-transfer?</summary><p>The partial file is deleted, and the phone sends it again when it reconnects.</p></details>

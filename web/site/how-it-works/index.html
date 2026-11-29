@@ -127,7 +127,7 @@
     <ul>
       <li><b>A pipeline.</b> One thread does large 1 MB disk reads and the SHA-256, another encrypts, and an I/O stage batches many frames into each network write. All three run at the same time.</li>
       <li><b>Zero-copy buffers and bounded queues.</b> Memory stays flat for multi-GB files, and a slow receiver slows the sender down (backpressure) instead of piling up data.</li>
-      <li><b>Hardware-accelerated encryption.</b> The Mac's engine moves about 1.0–1.2 GB/s (gigabytes per second, roughly 8–10 Gbit/s) in loopback benchmarks, encryption included, so the network is the limit, never the app.</li>
+      <li><b>Hardware-accelerated encryption.</b> The Mac's engine moves about 1.0–1.2 GB/s (gigabytes per second, roughly 8–10 Gb/s) in loopback benchmarks, encryption included, so the network is the limit, never the app.</li>
       <li><b>On Android,</b> reading and sending overlap the same way, the socket keeps up to 4 MB queued to keep fast Wi-Fi busy, and received files are written by a separate thread so the network never waits on the disk.</li>
     </ul>
 
@@ -155,7 +155,7 @@
     <h2 id="discovery">Discovery and reconnection</h2>
     <ul>
       <li>The Mac advertises itself over Bonjour/mDNS with its id and name. The phone only connects to Macs it has paired with.</li>
-      <li>Keep-alive: one WebSocket ping every 60 seconds, chosen for battery. Two missed replies means the connection is dead.</li>
+      <li>Keep-alive: one WebSocket ping every 60 seconds. Two missed replies means the connection is dead.</li>
       <li>The Mac notices sleep, wake and network changes and announces itself again.</li>
       <li>If two connections from the same phone overlap (say, after a network switch), the newest one wins.</li>
       <li>Router blocking discovery? Connect by IP address instead.</li>

@@ -146,10 +146,11 @@ How it stays this low:
 
 | Claim | Value | Status |
 |---|---|---|
-| Transfer engine throughput (Mac, incl. encryption) | about 1.0–1.2 GB/s each way, loopback benchmark. GB/s = giga**bytes** per second (≈ 8–10 Gbit/s), not gigabits. | verified; re-measured 2026-11-29 on 0.2.0: Mac → phone 1.29–1.35 GB/s, phone → Mac 1.13–1.15 GB/s (5 runs, first run cold) |
+| Transfer engine throughput (Mac, incl. encryption) | about 1.0–1.2 GB/s each way, loopback benchmark. GB/s = giga**bytes** per second (≈ 8–10 Gb/s), not gigabits. | verified; re-measured 2026-11-29 on 0.2.0: Mac → phone 1.29–1.35 GB/s, phone → Mac 1.13–1.15 GB/s (5 runs, first run cold) |
 | Encryption speed (Mac, seal + open) | about 2.6 GB/s | verified; 2.65–2.71 GB/s on one core, 2026-11-29 |
 | Android engine (emulator) | about 300 MB/s send, 228 MB/s receive | reported by Android side; emulator, not real Wi-Fi |
 | Real Wi-Fi through a 2.4 GHz 20 MHz router | about 6 MB/s | observed (the limit Fast transfer works around) |
+| Real phone ⇄ Mac with Fast transfer (files over 100 MB) | over 1000 Mb/s (1+ Gb/s, about 125 MB/s) | measured by the user on real devices, 2026-11-29 |
 | Fast transfer real-world speed | — | **unverified, measure first** |
 | Time to switch to Fast transfer | about 5–10 s (estimate) | **unverified** |
 | Fast transfer threshold | 100 MB | by design |
@@ -187,7 +188,7 @@ How it stays this low:
   - **Instant clipboard:** copy on one, paste on the other.
   - **Fast files:** any size, at the full speed of your network, or straight over a direct link for big files.
   - **Private by design:** local only, end-to-end encrypted, no cloud.
-- **Speed section headline:** "The app is never the bottleneck." Use the 1 GB/s engine number and the "two trips over the air vs one" diagram.
+- **Speed section headline:** "The app is never the bottleneck." Lead with the measured real-device number, 1+ Gb/s with Fast transfer, backed by the 1 GB/s engine number and the "two trips over the air vs one" diagram.
 - **Diagrams worth drawing:**
   - phone → router → Mac (two hops) vs phone ⇄ Mac direct (one hop)
   - the 3-step QR pairing
