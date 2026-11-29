@@ -24,6 +24,7 @@ for dirpath, _, files in os.walk(root):
             if re.match(r"^[a-z]+:|^//", url):
                 continue  # external (https:, mailto:, data:)
             path, frag = urldefrag(url)
+            path = path.split("?", 1)[0]  # cache-busting ?v=… isn't part of the file name
             if not path:
                 if frag and frag not in ids:
                     bad.append(f"{os.path.relpath(page, root)}: #{frag}")
