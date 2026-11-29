@@ -146,8 +146,8 @@ How it stays this low:
 
 | Claim | Value | Status |
 |---|---|---|
-| Transfer engine throughput (Mac, incl. encryption) | about 1.0–1.2 GB/s each way, loopback benchmark | verified |
-| Encryption speed (Mac, seal + open) | about 2.6 GB/s | verified |
+| Transfer engine throughput (Mac, incl. encryption) | about 1.0–1.2 GB/s each way, loopback benchmark. GB/s = giga**bytes** per second (≈ 8–10 Gbit/s), not gigabits. | verified; re-measured 2026-11-29 on 0.2.0: Mac → phone 1.29–1.35 GB/s, phone → Mac 1.13–1.15 GB/s (5 runs, first run cold) |
+| Encryption speed (Mac, seal + open) | about 2.6 GB/s | verified; 2.65–2.71 GB/s on one core, 2026-11-29 |
 | Android engine (emulator) | about 300 MB/s send, 228 MB/s receive | reported by Android side; emulator, not real Wi-Fi |
 | Real Wi-Fi through a 2.4 GHz 20 MHz router | about 6 MB/s | observed (the limit Fast transfer works around) |
 | Fast transfer real-world speed | — | **unverified, measure first** |

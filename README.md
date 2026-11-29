@@ -92,6 +92,9 @@ Download `ClipSync-<version>.apk` from [Releases](https://github.com/Nitesh000/c
 2. **Allow** the pairing on the Mac. Your devices now reconnect on their own whenever they share a Wi-Fi network.
 3. **Copy, paste and share.** Send files with **Share → ClipSync** on either device. On Android, send folders with **Send → Folder…** in the app.
 
+> [!TIP]
+> **Sending your phone's clipboard to the Mac:** pull down your notifications and tap **Send clipboard** on the ClipSync notification. Don't see the button? Tap the arrow to expand the notification. You can also add the **Send clipboard** tile to Quick Settings. Mac → phone needs no tap at all.
+
 ## 🧑‍💻 For developers
 
 | | |

@@ -179,6 +179,10 @@
           <li><span><b>No echo.</b> A copy that just arrived is never bounced back.</span></li>
           <li><span>Text up to 1 MB, to every paired device at once.</span></li>
         </ul>
+        <div class="callout" style="margin-top:22px">
+          <svg><use href="#i-bell"/></svg>
+          <div><b>Tip: send your phone's clipboard from the notification.</b> Pull down your notifications, find ClipSync and tap <b>Send clipboard</b>. Don't see the button? Tap the arrow to expand the notification. You can also add the <b>Send clipboard</b> tile to Quick Settings.</div>
+        </div>
       </div>
       <div class="panel" aria-hidden="true">
         <h4>Clipboard</h4>
@@ -308,7 +312,7 @@
 
     <div class="center">
       <div class="big-number">1.0–1.2 GB/s</div>
-      <p class="muted" style="margin-top:10px">ClipSync's transfer engine on a Mac, encryption included. Far beyond any Wi-Fi link.</p>
+      <p class="muted" style="margin-top:10px">Gigabytes per second (about 8–10 Gbit/s): ClipSync's transfer engine on a Mac, encryption included. Far faster than the Wi-Fi between a phone and a Mac.</p>
     </div>
 
     <div class="stats">
@@ -581,7 +585,7 @@
       <details><summary>Is it secure?</summary><p>Every message is encrypted with AES-256-GCM using a key only your two devices have, created when you paired them. Tampered or replayed messages are rejected, and unknown devices are refused. <a href="how-it-works/">Read how it works</a>.</p></details>
       <details><summary>Why does my Mac's internet pause during big transfers?</summary><p>Fast transfer joins a private Wi-Fi Direct network from your phone for a direct link. A Mac has one Wi-Fi radio, so it can't stay on your home network at the same time. It goes back automatically when the transfer finishes. You can turn this off under Settings → Files.</p></details>
       <details><summary>Is there a file size limit?</summary><p>No practical limit. Multi-GB videos are fine.</p></details>
-      <details><summary>Why do I have to tap to send my phone's clipboard?</summary><p>Since Android 10, no app can read the clipboard in the background. It's a privacy protection that applies to every app. Use the Quick Settings tile, the notification button or the share sheet. Mac → phone is fully automatic.</p></details>
+      <details><summary>Why do I have to tap to send my phone's clipboard?</summary><p>Since Android 10, no app can read the clipboard in the background. It's a privacy protection that applies to every app. The quickest way: pull down your notifications and tap <b>Send clipboard</b> on the ClipSync notification (expand it if the button is hidden). You can also use the Quick Settings tile or the share sheet. Mac → phone is fully automatic.</p></details>
       <details><summary>Can it send folders?</summary><p>Yes. On the Mac, share or drop a folder. On Android, use Send → Folder… in the app. It arrives with its subfolders intact, at full speed, with one prompt and one notification for the whole folder.</p></details>
       <details><summary>Why can a folder I share from my phone's file manager arrive as loose files?</summary><p>Most file managers share a folder's files one by one, without the folder itself. ClipSync rebuilds the folder when the files come from several subfolders, but a folder with no subfolders arrives as loose files. To always keep the folder, open ClipSync and use <b>Send → Folder…</b>. It uses Android's own folder picker, which gives ClipSync access to just that folder, only until it's sent. Single files and several files work fine from the share sheet.</p><p>Android doesn't allow picking all of Internal storage or the Download folder itself; pick a folder inside them.</p></details>
       <details><summary>Does it sync images on the clipboard?</summary><p>Not yet. Text only, up to 1 MB.</p></details>
