@@ -1,5 +1,5 @@
 # Test, build, sign and release ClipSync for Android.
-# See web/BUILD.md → Android for the secrets and how each step works.
+# See web/instructions/BUILD.md → Android for the secrets and how each step works.
 #
 # Trigger: push a tag like android-v0.1.0 (it must match versionName in
 # app/app/build.gradle.kts). Running it manually builds and uploads the
@@ -82,12 +82,25 @@ jobs:
             echo "keyPassword=$KEY_PASSWORD"
           } > keystore.properties
 
-      - name: Warn about unsigned build
+      # Phones refuse an unsigned APK with just "App not installed", so a tag build never
+      # publishes one: without the keystore it fails here. Manual runs only warn.
+      - name: Require signing for releases
         if: env.HAS_KEYSTORE != 'true'
-        run: echo "::warning::No ANDROID_KEYSTORE_BASE64 secret; the release APK will be unsigned and can't be installed"
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "::error::No ANDROID_KEYSTORE_BASE64 secret, so the APK would be unsigned and uninstallable. See web/instructions/BUILD.md → Android → Signing."
+            exit 1
+          fi
+          echo "::warning::No ANDROID_KEYSTORE_BASE64 secret; the release APK will be unsigned and can't be installed"
 
       - name: Build release APK + AAB
         run: ./gradlew --no-daemon :app:assembleRelease :app:bundleRelease
+
+      - name: Verify the APK signature
+        if: env.HAS_KEYSTORE == 'true'
+        run: |
+          apk=$(find app/build/outputs/apk/release -name "app-release*.apk" | head -n1)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk"
 
       - name: Collect artifacts
         run: |

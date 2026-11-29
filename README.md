@@ -22,15 +22,44 @@
 
 ## Install
 
-**Mac** (macOS 13+, Apple silicon and Intel):
+### Mac
 
-```sh
-brew install --cask nitesh000/tap/clipsync
-```
+macOS 13 or later, Apple silicon and Intel.
 
-or download the DMG from [Releases](https://github.com/Nitesh000/clipsync/releases).
+**With Homebrew** (recommended: it keeps ClipSync updated and puts the `clipsync` CLI on your PATH):
 
-**Android** (Android 10+): download `ClipSync-<version>.apk` from [Releases](https://github.com/Nitesh000/clipsync/releases).
+1. Add the ClipSync tap. A tap is a third-party package source, here [Nitesh000/homebrew-tap](https://github.com/Nitesh000/homebrew-tap). You only do this once.
+
+   ```sh
+   brew tap nitesh000/tap
+   ```
+
+2. Install ClipSync:
+
+   ```sh
+   brew install --cask clipsync
+   ```
+
+Later, `brew upgrade --cask clipsync` updates it and `brew uninstall --cask clipsync` removes it.
+
+**Or download it:** get `ClipSync_<version>_universal.dmg` from [Releases](https://github.com/Nitesh000/clipsync/releases), open it and drag ClipSync to Applications.
+
+#### "ClipSync Not Opened" on first launch
+
+ClipSync isn't notarized by Apple yet, so the first time you open it macOS says *Apple could not verify "ClipSync" is free of malware*. Click **Done**, then allow it with either option:
+
+- **System Settings:** open **System Settings → Privacy & Security**, scroll down to *"ClipSync" was blocked to protect your Mac*, click **Open Anyway** and confirm with your password.
+- **Terminal:**
+
+  ```sh
+  xattr -dr com.apple.quarantine /Applications/ClipSync.app
+  ```
+
+After that ClipSync opens normally. You may need to do this again after installing a new version.
+
+### Android
+
+Android 10 or later: download `ClipSync-<version>.apk` from [Releases](https://github.com/Nitesh000/clipsync/releases).
 
 ## Repository layout
 
@@ -41,7 +70,7 @@ or download the DMG from [Releases](https://github.com/Nitesh000/clipsync/releas
 | [`web/`](web/) | Product and brand docs, the website (`web/site/`) and shared assets (`web/assets/`). |
 | [`.github/workflows/`](.github/workflows/) | Release and deploy automation. |
 
-The wire protocol is documented in [`mac/PROTOCOL-NOTES.md`](mac/PROTOCOL-NOTES.md). Build, signing and store details are in [`web/BUILD.md`](web/BUILD.md).
+The wire protocol is documented in [`mac/PROTOCOL-NOTES.md`](mac/PROTOCOL-NOTES.md). Build, signing and store details are in [`web/instructions/BUILD.md`](web/instructions/BUILD.md).
 
 ## Releasing
 
