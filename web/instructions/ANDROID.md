@@ -1,6 +1,6 @@
 # ClipSync for Android
 
-Everything Android-specific, for the website and the Play Store listing. Written by the Android side; last updated 2026-11-29 (app version 0.2.0).
+Everything Android-specific, for the website and the Play Store listing. Written by the Android side; last updated 2026-12-09 (app version 0.3.0).
 
 **Status labels used below:** ✅ **verified** (tested end-to-end against the real Mac app; pairing, connecting and file transfer have also been used on a real phone) · 🧪 **emulator only** (works or was measured on the Android emulator, not yet on a real phone) · ❓ **unverified** (designed and built, not yet measured or confirmed). Don't publish anything ❓ as fact.
 
@@ -60,7 +60,8 @@ Everything Android-specific, for the website and the Play Store listing. Written
     While something is transferring, a summary card with a progress bar sits at the top of the Devices screen. 🧪
 - **"Received" notification** opens the file directly; tapping "Sent" or "Couldn't send/receive" ones opens the Transfers screen. 🧪
 - **Every file is verified.** A SHA-256 checksum is checked at the end, so a damaged file is never saved as if it were complete. 🧪
-- **Survives hiccups.** If the connection drops mid-transfer, ClipSync waits for the Mac to come back and tries again, up to 3 times within about 2 minutes each. It restarts the file; it doesn't resume from the middle yet. 🧪
+- **Picks up where it left off (0.3.0).** If the connection drops mid-transfer, ClipSync waits for the Mac to come back (up to 2 minutes, 3 tries) and continues from the byte it stopped at, in both directions; the whole file is still SHA-256 checked. A re-sent folder continues into the same folder and skips finished files. Cancel deletes the partial on purpose. Files shared from file managers that give no last-modified time restart from zero. ✅ (tested on a OnePlus phone against the Mac: Wi-Fi drop, app killed, folder re-sent)
+- **Connects on tricky networks (0.3.0).** If IPv4 to the Mac fails (some routers keep Wi-Fi devices apart over IPv4), it tries the Mac's IPv6 addresses on the same port, including the link-local one from the pairing QR. Connections are pinned to the Wi-Fi network (not while a VPN is on), and failures are explained in plain words: not on Wi-Fi, VPN on, Wi-Fi keeps devices apart, Mac didn't answer. ✅ (tested on the user's network where IPv4 between the devices was broken)
 - **No size limit** in the app. Multi-hundred-MB files tested. 🧪
 
 ### Fast transfer for big files

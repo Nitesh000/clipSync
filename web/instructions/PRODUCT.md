@@ -173,8 +173,8 @@ How it stays this low:
 - **Can it send folders?** Yes, since 0.2.0. Share a folder (or drop it on the Transfers window) and it arrives with its subfolders intact.
 - **Does it sync images on the clipboard?** Not yet; text only.
 - **Does it drain my battery?** It's designed not to: the Mac idles at zero CPU, and the phone only sends a tiny keep-alive once a minute. Real-phone battery use over a day is **unverified**.
-- **My phone can't find my Mac.** Both must be on the same Wi-Fi. Some routers block device discovery ("client isolation"). Use "connect by IP" with the address shown in Devices.
-- **What happens if the connection drops mid-transfer?** The partial file is deleted and the phone re-sends it when it reconnects.
+- **My phone can't find my Mac.** Both must be on the same Wi-Fi. Since 0.3.0 the phone tries IPv4, then IPv6 (which gets through routers that keep devices apart over IPv4), stays on Wi-Fi even when the phone prefers mobile data, and says in plain words why it can't connect. Some routers block device discovery: use "connect by IP" with the address shown in Devices. Networks that block devices completely (guest, hotel, office): use the phone's hotspot.
+- **What happens if the connection drops mid-transfer?** It continues from where it stopped once the connection is back (since 0.3.0), in both directions; the whole file is still checked. Cancel deletes the partial on purpose. An interrupted partial is kept for 24 hours, then deleted.
 - **Is it secure?** Every message is encrypted with AES-256-GCM using a key only your two devices have, created when you paired them.
 
 ## Draft website copy (starting points, not final)

@@ -113,15 +113,27 @@
       <li><b>Accept:</b> the receiver accepts automatically or after asking you, and opens a temporary file.</li>
       <li><b>Stream:</b> the data flows as 64 KB encrypted chunks with strictly increasing sequence numbers.</li>
       <li><b>Done:</b> the sender sends the SHA-256 of the whole file. The receiver checks the size and hash, syncs to disk, and renames to the final name, never overwriting an existing file. A mismatch means the file is discarded and you're told.</li>
-      <li>Either side can <b>cancel</b> at any time. A dropped connection cleans up the partial file, and the phone offers the file again after reconnecting.</li>
+      <li>Either side can <b>cancel</b> at any time, and a cancelled file is deleted. If the connection drops instead, the transfer resumes when it comes back (see <a href="#resume">Resuming</a> below).</li>
     </ol>
     <h3>Folders</h3>
     <ul>
       <li><b>A folder is a group of ordinary transfers.</b> Each file still travels as its own encrypted stream with its own SHA-256 check, one after another, so a folder moves at the same speed as single files. Every file carries its path inside the folder and a shared group id with the folder's name, file count and total size.</li>
       <li><b>One decision per folder.</b> In "ask every time" mode the receiver is asked once, for example "Pixel 8 wants to send “Photos” (120 files, 1.2 GB)", and the rest of the folder follows without asking.</li>
-      <li><b>Structure is rebuilt safely.</b> Each path component is sanitized like a file name, and <code>.</code> and <code>..</code> are dropped, so nothing can be written outside the download folder. The top folder is made unique once ("Photos (1)"), and everything lands inside it.</li>
+      <li><b>Structure is rebuilt safely.</b> Each path component is sanitized like a file name, and <code>.</code> and <code>..</code> are dropped, so nothing can be written outside the download folder. The top folder is made unique once ("Photos (1)"), and everything lands inside it. Sending the same folder again after a failure reuses that folder instead.</li>
       <li><b>What's skipped:</b> hidden files, symbolic links and empty folders. Up to 10,000 files per send.</li>
       <li><b>Cancelling</b> from either side stops the whole folder. If a few files fail, the rest still arrive and the summary says so: "118 of 120 files received".</li>
+    </ul>
+    <h3 id="resume">Resuming interrupted transfers</h3>
+    <ul>
+      <li><b>What it covers:</b> a Wi-Fi drop, either device losing the connection, or the app being quit or killed, in both directions.</li>
+      <li><b>How:</b> when the connection comes back, the sender offers the file again with a key that identifies those exact bytes, made from where the file lives, its size and when it was last changed. The receiver replies with how much it already has, and the sender continues from there. The sender waits up to 2 minutes for the other device and tries up to 3 times.</li>
+      <li><b>Still checked end to end:</b> the sender re-reads the part the receiver already has, so the final SHA-256 covers the whole file, exactly as for a fresh transfer.</li>
+      <li><b>Only for the same device and the same file:</b> a partial file belongs to the device that sent it and to that key. If the file changed in between, its key changes and it starts fresh.</li>
+      <li><b>Folders:</b> sending the same folder again continues into the same folder. Files that already arrived are checked against their stored hash and skipped, and the half-done one carries on.</li>
+      <li><b>Nothing extra is kept:</b> no transfer history, only a small temporary note about each unfinished file. It's deleted when the file finishes, when either side cancels or declines, or after 24 hours. Finished files are never touched.</li>
+      <li><b>Cancel is final:</b> cancelling deletes the partial file on purpose. Resume is for interruptions, not for pausing.</li>
+      <li><b>Removing one sooner:</b> on the Mac, delete the <code>name.part</code> file. On Android the partial file is hidden while incomplete; it's deleted when it finishes or after 24 hours.</li>
+      <li><b>One limit on Android:</b> files shared from some file-manager apps come without a last-changed time, so they can't be identified safely and restart from zero. Files picked in the app and gallery shares resume. Everything sent from the Mac can resume.</li>
     </ul>
     <h3>Why it's fast</h3>
     <ul>
@@ -158,7 +170,10 @@
       <li>Keep-alive: one WebSocket ping every 60 seconds. Two missed replies means the connection is dead.</li>
       <li>The Mac notices sleep, wake and network changes and announces itself again.</li>
       <li>If two connections from the same phone overlap (say, after a network switch), the newest one wins.</li>
-      <li>Router blocking discovery? Connect by IP address instead.</li>
+      <li><b>Every way in:</b> the phone tries the Mac's IPv4 address first, then its IPv6 addresses on the same port, including the link-local one carried in the pairing QR. Some routers quietly stop devices on the same Wi-Fi from finding each other over IPv4 while IPv6 still works; ClipSync connects anyway, with nothing to set up and without leaving the Wi-Fi.</li>
+      <li><b>Stays on Wi-Fi:</b> on Android, ClipSync's connection is tied to the Wi-Fi network, so a phone that moves its internet to mobile data when the Wi-Fi looks weak doesn't take ClipSync with it (except while a VPN is on).</li>
+      <li><b>Says what's wrong:</b> if nothing gets through, the phone says why in plain words: not on Wi-Fi, a VPN is on, the Wi-Fi keeps devices apart, or ClipSync on the Mac didn't answer.</li>
+      <li>Router blocking discovery? Connect by IP address instead. Wi-Fi that blocks devices completely (guest, hotel, office)? Use your phone's hotspot.</li>
     </ul>
 
     <h2 id="power">Low power by design</h2>
