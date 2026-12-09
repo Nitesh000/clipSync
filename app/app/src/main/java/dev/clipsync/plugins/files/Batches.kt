@@ -7,12 +7,13 @@ import java.util.UUID
  * `files` v1 batch (a shared folder, or several files at once). The same object rides on every
  * offer of the batch. See PROTOCOL-NOTES.md → "files v1 additions: folders and batches".
  */
-data class Batch(val id: UUID, val name: String, val files: Int, val bytes: Long) {
+data class Batch(val id: UUID, val name: String, val files: Int, val bytes: Long, val key: String? = null) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id.toString())
         .put("name", name)
         .put("files", files)
         .put("bytes", bytes)
+        .also { json -> key?.let { json.put("key", it) } }
 
     companion object {
         const val MAX_FILES = 10_000
@@ -26,7 +27,7 @@ data class Batch(val id: UUID, val name: String, val files: Int, val bytes: Long
             val bytes = json.optLong("bytes", -1)
             if (files <= 0 || bytes < 0) return null
             val name = BatchPaths.sanitizeComponent(json.optString("name")).ifEmpty { "Files" }
-            return Batch(id, name, files, bytes)
+            return Batch(id, name, files, bytes, ResumeKeys.valid(json.optString("key").takeIf { json.has("key") }))
         }
     }
 }

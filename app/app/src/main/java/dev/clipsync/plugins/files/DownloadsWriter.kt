@@ -6,8 +6,13 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import android.os.ParcelFileDescriptor
 import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.io.IOException
 import java.io.OutputStream
 
@@ -19,8 +24,15 @@ class DownloadsWriter private constructor(
     val context: Context,
     val uri: Uri,
     private val out: OutputStream,
+    /** Bytes already in the file when this writer opened it (a resumed partial), else 0. */
+    val startAt: Long = 0,
 ) {
     fun write(data: ByteArray) = out.write(data)
+
+    /** Stops writing but keeps the (still pending, invisible) partial file, so it can be resumed. */
+    fun keep() {
+        runCatching { out.close() }
+    }
 
     fun commit() {
         out.close()
@@ -56,6 +68,48 @@ class DownloadsWriter private constructor(
             }
             // Large buffer: MediaStore files sit behind FUSE, where small writes are expensive.
             return DownloadsWriter(context, uri, BufferedOutputStream(stream, BUFFER))
+        }
+
+        /**
+         * Reopens a kept partial to continue it: feeds its bytes into [digest] (to restart the running
+         * checksum), cuts anything past [size], and positions at the end. Throws if it's gone.
+         */
+        @Throws(IOException::class)
+        fun resume(context: Context, uri: Uri, size: Long, digest: MessageDigest): DownloadsWriter {
+            val pfd = context.contentResolver.openFileDescriptor(uri, "rw") ?: throw IOException("Couldn't open partial file")
+            try {
+                // Same descriptor, two views: one channel can't both read and truncate.
+                val reader = FileInputStream(pfd.fileDescriptor).channel
+                val channel = FileOutputStream(pfd.fileDescriptor).channel
+                val have = channel.size().coerceAtMost(size)
+                if (channel.size() > have) channel.truncate(have)
+                val buf = ByteBuffer.allocate(BUFFER)
+                var pos = 0L
+                while (pos < have) {
+                    buf.clear().limit(minOf(BUFFER.toLong(), have - pos).toInt())
+                    val n = reader.read(buf, pos)
+                    if (n <= 0) throw IOException("Partial file is shorter than it says")
+                    digest.update(buf.array(), 0, n)
+                    pos += n
+                }
+                channel.position(have)
+                // Shares the descriptor's position, so writes continue at the end.
+                val stream = ParcelFileDescriptor.AutoCloseOutputStream(pfd)
+                return DownloadsWriter(context, uri, BufferedOutputStream(stream, BUFFER), startAt = have)
+            } catch (e: Exception) {
+                pfd.close()
+                throw e
+            }
+        }
+
+        /** Size of a file we wrote (finished, or still pending), or -1 if it's gone. */
+        fun sizeOf(context: Context, uri: Uri): Long = runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+        }.getOrDefault(-1L)
+
+        /** Deletes a file we wrote (e.g. an expired partial). */
+        fun delete(context: Context, uri: Uri) {
+            runCatching { context.contentResolver.delete(uri, null, null) }
         }
 
         /** "Download" or "Download/Photos (1)/2024" (MediaStore's RELATIVE_PATH form). */

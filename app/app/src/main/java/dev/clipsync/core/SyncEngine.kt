@@ -50,6 +50,7 @@ import java.util.concurrent.TimeUnit
  * clock, so none of this wakes a sleeping phone by itself.
  */
 class SyncEngine(private val app: App) {
+    private val lan = LanNetwork(app)
     private val http = OkHttpClient.Builder()
         // Keepalive. Long on purpose: each ping wakes the radio. The Mac pings at the same rate.
         .pingInterval(PING_INTERVAL_S, TimeUnit.SECONDS)
@@ -57,7 +58,10 @@ class SyncEngine(private val app: App) {
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
+        .dns(lan.dns)
         .build()
+    /** Normal links: pinned to Wi-Fi. The fast-transfer link uses [http], since its direct network isn't Wi-Fi. */
+    private val lanHttp = http.newBuilder().socketFactory(lan.socketFactory).build()
 
     private val discovery = Discovery(app)
     private val links = ConcurrentHashMap<String, Link>()
@@ -72,6 +76,8 @@ class SyncEngine(private val app: App) {
         val replay = ReplayWindow()
         val kick = Channel<Unit>(Channel.CONFLATED)
         @Volatile var discovered: Pair<String, Int>? = null
+        /** The Mac's IPv6 addresses from Bonjour, best first: tried after IPv4. */
+        @Volatile var discovered6: List<Pair<String, Int>> = emptyList()
         /** Temporary address that replaces all others (the fast-transfer direct link). */
         @Volatile var override: Pair<String, Int>? = null
         @Volatile var conn: PeerConnection? = null
@@ -190,14 +196,18 @@ class SyncEngine(private val app: App) {
         discoveryKick.trySend(Unit)
     }
 
+    /** Addresses to try, in order: IPv4 first, then the IPv6 fallback (global before link-local). */
     private fun candidates(link: Link): List<Pair<String, Int>> {
         link.override?.let { return listOf(it) }
         val p = link.peer
-        return listOfNotNull(
+        val port = link.discovered?.second ?: p.lastPort.takeIf { it > 0 } ?: p.manualPort
+        val all = listOfNotNull(
             link.discovered,
-            p.manualHost?.let { it to p.manualPort },
-            p.lastHost?.let { it to p.lastPort },
-        ).filter { it.second in 1..65535 }.distinct()
+            p.manualHost?.let { LanAddress.normalize(it) to p.manualPort },
+            p.lastHost?.let { LanAddress.normalize(it) to p.lastPort },
+        ) + link.discovered6 + listOfNotNull(p.host6?.let { it to port })
+        val (v6, v4) = all.filter { it.second in 1..65535 }.distinct().partition { LanAddress.isIpv6(it.first) }
+        return v4 + v6.sortedBy { if (LanAddress.isLinkLocal(it.first)) 1 else 0 }
     }
 
     private suspend fun supervise(link: Link) {
@@ -210,29 +220,39 @@ class SyncEngine(private val app: App) {
                 link.kick.receive()
                 continue
             }
-            val (host, port) = options[attempt % options.size]
             val key = app.peers.key(peer.id) ?: run {
                 Log.w(TAG, "no key for peer; dropping link")
                 return
             }
-            status(link, LinkState.CONNECTING, "$host:$port")
-            val conn = PeerConnection(
-                http = http,
-                peerId = peer.id,
-                storedName = peer.name,
-                key = key,
-                url = Protocol.url(host, port, deviceId = app.identity.deviceId),
-                replay = link.replay,
-                listener = connListener,
-            )
-            link.conn = conn
-            val result = try {
-                conn.run()
-            } finally {
-                link.conn = null
-                onConnectionDown(conn)
+            // One round tries every address (IPv4, then IPv6) before backing off.
+            val errors = ArrayList<Throwable>()
+            var result: PeerConnection.CloseResult? = null
+            for ((host, port) in options) {
+                status(link, LinkState.CONNECTING, LanAddress.format(host, port))
+                val conn = PeerConnection(
+                    http = if (link.override != null) http else lanHttp,
+                    peerId = peer.id,
+                    storedName = peer.name,
+                    key = key,
+                    url = Protocol.url(LanAddress.urlHost(host), port, deviceId = app.identity.deviceId),
+                    host = host,
+                    port = port,
+                    replay = link.replay,
+                    listener = connListener,
+                )
+                link.conn = conn
+                val r = try {
+                    conn.run()
+                } finally {
+                    link.conn = null
+                    onConnectionDown(conn)
+                }
+                Log.i(TAG, "link closed: ${r.code} ${r.reason}")
+                result = r
+                if (r.wasConnected || r.code == Protocol.CLOSE_UNKNOWN_DEVICE) break
+                r.error?.let(errors::add)
             }
-            Log.i(TAG, "link closed: ${result.code} ${result.reason}")
+            result ?: continue
 
             if (result.wasConnected) {
                 attempt = 0
@@ -246,7 +266,13 @@ class SyncEngine(private val app: App) {
                 continue
             }
             val wait = BACKOFF_MS[(attempt - 1).coerceIn(0, BACKOFF_MS.lastIndex)]
-            status(link, LinkState.WAITING, detail = result.reason.takeIf { it.isNotBlank() })
+            // A round that never connected gets a plain-words reason; a dropped session keeps its own.
+            val detail = if (!result.wasConnected && errors.isNotEmpty() && link.override == null) {
+                lan.explain(errors, link.peer.name)
+            } else {
+                result.reason.takeIf { it.isNotBlank() }
+            }
+            status(link, LinkState.WAITING, detail = detail)
             // An explicit kick (network/screen/user/discovery) restarts the ladder.
             if (withTimeoutOrNull(wait) { link.kick.receive() } != null) attempt = 0
         }
@@ -291,8 +317,7 @@ class SyncEngine(private val app: App) {
             // Remember the working address for next time ("connect by IP" fallback), but never
             // the temporary fast-transfer address.
             if (link.override == null) {
-                val (host, port) = conn.address.substringBeforeLast(':') to conn.address.substringAfterLast(':').toInt()
-                app.peers.update(conn.peerId) { it.copy(lastHost = host, lastPort = port) }
+                app.peers.update(conn.peerId) { it.copy(lastHost = conn.host, lastPort = conn.port) }
             }
             status(link, LinkState.CONNECTED)
             for (id in removed) app.registry.attached(id)?.let { p ->
@@ -387,9 +412,11 @@ class SyncEngine(private val app: App) {
     private fun onServerFound(info: ServerInfo) {
         SyncState.addDiscovered(info)
         val link = links[info.id] ?: return
-        val address = info.host to info.port
-        if (link.discovered != address) {
+        val address = info.host.takeUnless { LanAddress.isIpv6(it) }?.let { it to info.port }
+        val v6 = info.hosts6.map { it to info.port }
+        if (link.discovered != address || link.discovered6 != v6) {
             link.discovered = address
+            link.discovered6 = v6
             if (link.conn?.connected != true) link.kick.trySend(Unit)
         }
     }

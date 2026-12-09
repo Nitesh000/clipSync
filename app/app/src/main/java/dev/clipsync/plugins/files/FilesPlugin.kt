@@ -7,9 +7,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.net.toUri
 import dev.clipsync.R
 import dev.clipsync.app
 import dev.clipsync.core.FileAcceptMode
@@ -61,6 +64,7 @@ class FilesPlugin : Plugin {
     private var host: PluginHost? = null
     private var scope: CoroutineScope? = null
     private var locks: TransferLocks? = null
+    private var resume: ResumeStore? = null
 
     // ======================= outgoing state =======================
 
@@ -76,10 +80,12 @@ class FilesPlugin : Plugin {
         private var pfd: ParcelFileDescriptor? = null,
         private val uri: Uri? = null,
         private val spoolFile: File? = null,
+        /** Same key = same bytes, so the receiver can continue a partial copy. Null = not resumable. */
+        val resumeKey: String? = null,
     ) {
         val lazy get() = uri != null
 
-        fun withPath(path: String) = Outgoing(name, size, mime, path, pfd, uri, spoolFile)
+        fun withPath(path: String) = Outgoing(name, size, mime, path, pfd, uri, spoolFile, resumeKey)
 
         fun open(context: Context): ParcelFileDescriptor = pfd
             ?: (context.contentResolver.openFileDescriptor(uri ?: throw IOException("no source"), "r") ?: throw IOException("can't open"))
@@ -98,7 +104,8 @@ class FilesPlugin : Plugin {
     }
 
     private sealed class Reply {
-        data object Accepted : Reply()
+        /** [offset]: bytes the receiver already has (resume), 0 to start from the beginning. */
+        data class Accepted(val offset: Long) : Reply()
         data class Rejected(val reason: String) : Reply()
         data object Cancelled : Reply()
         data object Disconnected : Reply()
@@ -144,6 +151,8 @@ class FilesPlugin : Plugin {
     /** A batch being received from one peer. Kept until [Batch.FORGET_MS] after its last offer. */
     private class InBatch(val peer: Peer, val batch: Batch, val notificationId: Int) {
         val key get() = key(peer.id, batch.id)
+        /** The batch's resume key: a re-send of the same selection continues its note. */
+        val noteKey get() = batch.key
         @Volatile var decision = Decision.PENDING
         /** The user cancelled it here (vs the sender stopping it). */
         @Volatile var cancelledHere = false
@@ -173,12 +182,18 @@ class FilesPlugin : Plugin {
         val name: String,
         val size: Long,
         val mime: String,
-        val writer: DownloadsWriter,
+        /** Null when the file was already received in an earlier try ([verifySha] is then set). */
+        val writer: DownloadsWriter?,
         val notificationId: Int,
         val batch: InBatch?,
         val fileKey: String,
+        val resumeKey: String?,
+        /** Running checksum; already fed with a resumed partial's bytes. */
+        val digest: MessageDigest,
+        /** Already-received file: no data comes, only a done whose sha256 must match this. */
+        val verifySha: String? = null,
+        val path: String? = null,
     ) {
-        val digest: MessageDigest = MessageDigest.getInstance("SHA-256")
         /** Decouples disk writes from the socket thread; full queue = TCP backpressure. */
         val disk = Channel<ByteArray>(capacity = 64)
         var writerJob: Job? = null
@@ -198,6 +213,7 @@ class FilesPlugin : Plugin {
         val notificationId: Int,
         val batch: InBatch? = null,
         val path: String? = null,
+        val resumeKey: String? = null,
     )
 
     private val incoming = ConcurrentHashMap<String, Incoming>()
@@ -208,11 +224,39 @@ class FilesPlugin : Plugin {
         this.host = host
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         locks = TransferLocks(host.context)
+        val store = ResumeStore(File(host.context.filesDir, "resume.json"))
+        resume = store
+        scope?.launch { expireResume(host.context, store) }
+    }
+
+    /**
+     * ClipSync stopping is like the app quitting: a resumable partial is kept, anything else is
+     * deleted. Runs right here, since the plugin's scope is about to be cancelled.
+     */
+    private fun stopIncoming(inc: Incoming) {
+        if (!incoming.remove(inc.peer.id, inc)) return
+        inc.disk.close()
+        inc.writerJob?.cancel()
+        val key = inc.resumeKey
+        if (key != null) {
+            inc.writer?.keep() // whatever reached the disk is a valid start; resume re-reads it
+            resume?.touchPartial(inc.peer.id, key)
+        } else {
+            inc.writer?.abort()
+        }
+        locks?.release()
+        host?.context?.let { Notifications.cancel(it, inc.batch?.notificationId ?: inc.notificationId) }
+        if (inc.batch == null) Transfers.settle(inc.streamId, cancelled = false)
+    }
+
+    /** Drops resume notes untouched for a day, deleting their partial files. */
+    private fun expireResume(context: Context, store: ResumeStore) {
+        store.expire().forEach { DownloadsWriter.delete(context, it.toUri()) }
     }
 
     override fun onDetach() {
         outQueues.keys.toList().forEach(::dropOutgoing)
-        incoming.values.toList().forEach { abortIncoming(it, notify = false) }
+        incoming.values.toList().forEach(::stopIncoming)
         inBatches.values.toList().forEach { finalizeBatch(it) }
         inBatches.clear()
         scope?.cancel()
@@ -236,7 +280,7 @@ class FilesPlugin : Plugin {
         val streamId = runCatching { UUID.fromString(body.getString("streamId")) }.getOrNull() ?: return
         when (type) {
             "offer" -> onOffer(peer, streamId, body)
-            "accept" -> replies[streamId]?.complete(Reply.Accepted)
+            "accept" -> replies[streamId]?.complete(Reply.Accepted(body.optLong("offset", 0).coerceAtLeast(0)))
             "reject" -> replies[streamId]?.complete(Reply.Rejected(body.optString("reason").ifBlank { "declined" }))
             "done" -> onDone(peer, streamId, body.optString("sha256"))
             "cancel" -> onRemoteCancel(peer, streamId, body.optString("reason"))
@@ -281,7 +325,10 @@ class FilesPlugin : Plugin {
                 sources.mapIndexed { i, (item, _) -> item.withPath(tree.path(i, item.name)) }
             }
             val batch = if (opened.size > 1) {
-                Batch(UUID.randomUUID(), tree?.root ?: BatchPaths.itemsLabel(opened.size), opened.size, opened.sumOf { it.size })
+                Batch(
+                    UUID.randomUUID(), tree?.root ?: BatchPaths.itemsLabel(opened.size), opened.size, opened.sumOf { it.size },
+                    key = ResumeKeys.forBatch(opened.map { it.resumeKey }),
+                )
             } else {
                 null
             }
@@ -313,8 +360,10 @@ class FilesPlugin : Plugin {
                 abandon(context, t, context.getString(R.string.files_send_failed), context.getString(R.string.files_folder_empty, contents.name))
                 return@launch
             }
-            val items = contents.files.map { Outgoing(it.name, it.size, it.mime, path = it.path, uri = it.uri) }
-            val batch = Batch(UUID.randomUUID(), contents.name, items.size, contents.bytes)
+            val items = contents.files.map {
+                Outgoing(it.name, it.size, it.mime, path = it.path, uri = it.uri, resumeKey = ResumeKeys.forFile(it.uri.toString(), it.size, it.lastModified))
+            }
+            val batch = Batch(UUID.randomUUID(), contents.name, items.size, contents.bytes, key = ResumeKeys.forBatch(items.map { it.resumeKey }))
             enqueue(context, OutJob(t, items, batch, treeUri), peerId)
         }
     }
@@ -397,7 +446,7 @@ class FilesPlugin : Plugin {
         val pfd = resolver.openFileDescriptor(uri, "r") ?: throw IOException("can't open")
         val size = pfd.statSize.takeIf { it >= 0 } ?: querySize
         if (size >= 0 && pfd.fileDescriptor.valid() && isSeekable(pfd)) {
-            return Outgoing(displayName, size, mime, pfd = pfd)
+            return Outgoing(displayName, size, mime, pfd = pfd, resumeKey = ResumeKeys.forFile(uri.toString(), size, lastModified(context, uri)))
         }
         // Unknown size or a pipe: spool to cache so we can declare the size.
         val dir = File(context.cacheDir, "outgoing").apply { mkdirs() }
@@ -405,6 +454,21 @@ class FilesPlugin : Plugin {
         ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input -> spool.outputStream().use { input.copyTo(it, CHUNK) } }
         return Outgoing(displayName, spool.length(), mime, pfd = ParcelFileDescriptor.open(spool, ParcelFileDescriptor.MODE_READ_ONLY), spoolFile = spool)
     }
+
+    /**
+     * When a shared file last changed, if its provider says: documents (Files app, the in-app
+     * pickers) in ms, MediaStore in seconds. File managers' own providers usually don't say.
+     */
+    private fun lastModified(context: Context, uri: Uri): Long? = runCatching {
+        val column = when {
+            DocumentsContract.isDocumentUri(context, uri) -> DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            uri.authority == MediaStore.AUTHORITY -> MediaStore.MediaColumns.DATE_MODIFIED
+            else -> return null
+        }
+        context.contentResolver.query(uri, arrayOf(column), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+        }
+    }.getOrNull()
 
     private fun isSeekable(pfd: ParcelFileDescriptor): Boolean =
         runCatching { FileInputStream(pfd.fileDescriptor).channel.position(0); true }.getOrDefault(false)
@@ -593,20 +657,30 @@ class FilesPlugin : Plugin {
                 .put("mime", item.mime)
             item.path?.let { offer.put("path", it) }
             batch?.let { offer.put("batch", it.toJson()) }
+            item.resumeKey?.let { offer.put("resumeKey", it) }
             if (!h.send(peer, "offer", offer)) throw PeerGone()
             if (!t.accepted) progressOut(context, t, peer, sentInFile = 0, waiting = context.getString(R.string.files_waiting, peer.name))
 
-            when (val r = withTimeoutOrNull(OFFER_TIMEOUT_MS) { reply.await() } ?: Reply.Rejected("no response")) {
+            // Only an offer with a resumeKey may be answered with an offset.
+            val offset = when (val r = withTimeoutOrNull(OFFER_TIMEOUT_MS) { reply.await() } ?: Reply.Rejected("no response")) {
                 is Reply.Rejected -> return FileResult.Failed(r.reason, stopsBatch = stopsBatch(r.reason))
                 Reply.Cancelled -> return FileResult.Cancelled
                 Reply.Disconnected -> throw PeerGone()
-                Reply.Accepted -> Unit
+                is Reply.Accepted -> if (item.resumeKey != null) r.offset else 0L
             }
             t.accepted = true
+            if (offset > item.size) {
+                h.send(peer, "cancel", JSONObject().put("streamId", streamId.toString()).put("reason", "invalid offset"))
+                return FileResult.Failed("invalid offset", stopsBatch = false)
+            }
+            if (offset > 0) {
+                Log.i(TAG, "resuming at $offset of ${item.size} bytes")
+                Transfers.discount(t.id, offset)
+            }
 
             locks?.acquire()
             try {
-                val (sha, elapsed) = stream(h, peer, streamId, t, item, pfd)
+                val (sha, elapsed) = stream(h, peer, streamId, t, item, pfd, offset)
                 if (!h.send(peer, "done", JSONObject().put("streamId", streamId.toString()).put("sha256", sha))) throw PeerGone()
                 recentlyDone[streamId] = item.name
                 scope?.launch { delay(60_000); recentlyDone.remove(streamId) }
@@ -643,9 +717,12 @@ class FilesPlugin : Plugin {
      * Streams the file as 64 KB chunks. Pipelined: a reader coroutine pulls 1 MB blocks
      * (large reads matter for FUSE-backed media) and hashes them, while this coroutine
      * encrypts and enqueues; OkHttp's writer thread does the socket writes.
+     * Resuming at [startAt]: bytes before it are only hashed (done.sha256 covers the whole file).
      * Returns (sha256 hex, elapsed ms).
      */
-    private suspend fun stream(h: PluginHost, peer: Peer, streamId: UUID, t: OutTransfer, item: Outgoing, pfd: ParcelFileDescriptor): Pair<String, Long> =
+    private suspend fun stream(
+        h: PluginHost, peer: Peer, streamId: UUID, t: OutTransfer, item: Outgoing, pfd: ParcelFileDescriptor, startAt: Long = 0,
+    ): Pair<String, Long> =
         coroutineScope {
             val context = h.context
             val digest = MessageDigest.getInstance("SHA-256")
@@ -653,10 +730,21 @@ class FilesPlugin : Plugin {
             val full = Channel<Block>(BLOCKS_IN_FLIGHT)
             val start = SystemClock.elapsedRealtime()
 
+            // Show where it picks up at once, before the local re-hash of what the receiver has.
+            if (startAt > 0) progressOut(context, t, peer, sentInFile = startAt)
             launch(Dispatchers.IO) {
                 val file = FileInputStream(pfd.fileDescriptor).channel
                 var pos = 0L
                 try {
+                    if (startAt > 0) {
+                        val buf = ByteArray(BLOCK)
+                        while (pos < startAt) {
+                            val n = readAt(file, buf, pos, minOf(BLOCK.toLong(), startAt - pos).toInt())
+                            if (n <= 0) throw IOException("file changed while sending")
+                            digest.update(buf, 0, n)
+                            pos += n
+                        }
+                    }
                     while (true) {
                         val buf = free.receive()
                         val n = readAt(file, buf, pos)
@@ -687,16 +775,16 @@ class FilesPlugin : Plugin {
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastUi > PROGRESS_INTERVAL_MS) {
                     lastUi = now
-                    progressOut(context, t, peer, sentInFile = sent)
+                    progressOut(context, t, peer, sentInFile = startAt + sent)
                 }
             }
-            if (sent != item.size) throw IOException("file changed while sending")
+            if (startAt + sent != item.size) throw IOException("file changed while sending")
             digest.digest().toHex() to (SystemClock.elapsedRealtime() - start)
         }
 
-    /** Fills [buf] from [position] with positional reads; returns bytes read (short only at EOF). */
-    private fun readAt(file: FileChannel, buf: ByteArray, position: Long): Int {
-        val bb = ByteBuffer.wrap(buf)
+    /** Fills [buf] (its first [len] bytes) from [position] with positional reads; returns bytes read (short only at EOF). */
+    private fun readAt(file: FileChannel, buf: ByteArray, position: Long, len: Int = buf.size): Int {
+        val bb = ByteBuffer.wrap(buf, 0, len)
         while (bb.hasRemaining()) {
             val r = file.read(bb, position + bb.position())
             if (r < 0) break
@@ -725,26 +813,40 @@ class FilesPlugin : Plugin {
         val mime = DownloadsWriter.guessMime(name, body.optString("mime"))
         val askMode = h.context.app.settings.fileAcceptMode.value == FileAcceptMode.ASK
         val batch = Batch.parse(body.optJSONObject("batch"))
+        val resumeKey = ResumeKeys.valid(body.optString("resumeKey").takeIf { body.has("resumeKey") })
+        if (resumeKey != null) resume?.let { store -> scope?.launch { expireResume(h.context, store) } }
         if (batch == null) {
-            if (askMode) ask(PendingOffer(peer, streamId, name, size, mime, Notifications.newId()))
-            else scope?.launch { accept(peer, streamId, name, size, mime) }
+            if (askMode) ask(PendingOffer(peer, streamId, name, size, mime, Notifications.newId(), resumeKey = resumeKey))
+            else scope?.launch { accept(peer, streamId, name, size, mime, resumeKey = resumeKey) }
             return
         }
         val path = body.optString("path").takeIf { body.has("path") && it.isNotBlank() }
-        val b = inBatches.getOrPut(InBatch.key(peer.id, batch.id)) { InBatch(peer, batch, Notifications.newId()) }
+        val b = inBatches.getOrPut(InBatch.key(peer.id, batch.id)) { newInBatch(peer, batch) }
         touch(b)
         when (b.decision) {
             Decision.DECLINED -> reject(peer, streamId, "declined")
             Decision.CANCELLED -> reject(peer, streamId, "cancelled")
-            Decision.ACCEPTED -> scope?.launch { accept(peer, streamId, name, size, mime, b.notificationId, b, path) }
+            Decision.ACCEPTED -> scope?.launch { accept(peer, streamId, name, size, mime, b.notificationId, b, path, resumeKey) }
             Decision.PENDING ->
                 if (askMode) {
-                    ask(PendingOffer(peer, streamId, name, size, mime, b.notificationId, b, path))
+                    ask(PendingOffer(peer, streamId, name, size, mime, b.notificationId, b, path, resumeKey))
                 } else {
                     b.decision = Decision.ACCEPTED
-                    scope?.launch { accept(peer, streamId, name, size, mime, b.notificationId, b, path) }
+                    scope?.launch { accept(peer, streamId, name, size, mime, b.notificationId, b, path, resumeKey) }
                 }
         }
+    }
+
+    /** A batch seen for the first time. A re-send of an unfinished one goes back into its folders. */
+    private fun newInBatch(peer: Peer, batch: Batch): InBatch {
+        val b = InBatch(peer, batch, Notifications.newId())
+        val key = batch.key ?: return b
+        val note = resume?.batch(peer.id, key) ?: return b
+        resume?.touchBatch(peer.id, key)
+        note.folders.forEach { (offered, savedAs) ->
+            if (DownloadsWriter.existsInDownloads(savedAs)) b.folders[offered] = savedAs
+        }
+        return b
     }
 
     /** Restarts the batch's "forget" timer; when it fires, anything unfinished is reported. */
@@ -767,7 +869,11 @@ class FilesPlugin : Plugin {
         val folders = BatchPaths.folders(path)
         if (folders.isEmpty()) return folders
         val top = synchronized(b) {
-            b.folders.getOrPut(folders[0]) { BatchPaths.unique(folders[0], DownloadsWriter::existsInDownloads) }
+            b.folders.getOrPut(folders[0]) {
+                BatchPaths.unique(folders[0], DownloadsWriter::existsInDownloads).also { savedAs ->
+                    b.noteKey?.let { resume?.putFolder(b.peer.id, it, folders[0], savedAs) }
+                }
+            }
         }
         return listOf(top) + folders.drop(1)
     }
@@ -781,17 +887,38 @@ class FilesPlugin : Plugin {
         notificationId: Int = Notifications.newId(),
         batch: InBatch? = null,
         path: String? = null,
+        resumeKey: String? = null,
     ) {
         val h = host ?: return
         val s = scope ?: return
+        val context = h.context
+        val store = resume
+        val digest = MessageDigest.getInstance("SHA-256")
+        val fileKey = path ?: name
+
+        // Received in full by an earlier try of this batch, and still there: only the checksum must match.
+        val noteKey = batch?.noteKey
+        val finished = if (resumeKey != null && noteKey != null) store?.batch(peer.id, noteKey)?.files?.get(resumeKey) else null
+        if (finished != null && finished.size == size && DownloadsWriter.sizeOf(context, finished.uri.toUri()) == size) {
+            val inc = Incoming(peer, streamId, name, size, mime, null, notificationId, batch, fileKey, resumeKey, digest, finished.sha256, path)
+            inc.received = size
+            start(h, inc, offset = size)
+            return
+        }
+
         val writer = try {
-            DownloadsWriter.create(h.context, name, mime, if (batch != null) foldersFor(batch, path) else emptyList())
+            resumeKey?.let { resumePartial(context, peer, it, size, digest) }
+                ?: DownloadsWriter.create(context, name, mime, if (batch != null) foldersFor(batch, path) else emptyList()).also { w ->
+                    // Noted before any data arrives, so even the app being killed leaves a resumable partial.
+                    resumeKey?.let { store?.putPartial(peer.id, it, w.uri.toString(), size) }
+                }
         } catch (e: Exception) {
             Log.w(TAG, "can't create download", e)
-            if (batch == null) Notifications.cancel(h.context, notificationId)
+            if (batch == null) Notifications.cancel(context, notificationId)
             return reject(peer, streamId, "storage unavailable")
         }
-        val inc = Incoming(peer, streamId, name, size, mime, writer, notificationId, batch, path ?: name)
+        val inc = Incoming(peer, streamId, name, size, mime, writer, notificationId, batch, fileKey, resumeKey, digest, path = path)
+        inc.received = writer.startAt
         inc.writerJob = s.launch {
             try {
                 for (data in inc.disk) writer.write(data)
@@ -799,12 +926,43 @@ class FilesPlugin : Plugin {
                 inc.writeError = e
             }
         }
-        incoming[peer.id] = inc
-        batch?.started = true
+        if (writer.startAt > 0) Log.i(TAG, "resuming at ${writer.startAt} of $size bytes")
+        start(h, inc, offset = writer.startAt)
+    }
+
+    private fun start(h: PluginHost, inc: Incoming, offset: Long) {
+        incoming[inc.peer.id] = inc
+        inc.batch?.started = true
         locks?.acquire()
         inc.startedAt = SystemClock.elapsedRealtime()
-        h.send(peer, "accept", JSONObject().put("streamId", streamId.toString()))
+        val accept = JSONObject().put("streamId", inc.streamId.toString())
+        if (offset > 0) {
+            accept.put("offset", offset)
+            Transfers.discount(inc.batch?.batch?.id ?: inc.streamId, offset)
+        }
+        h.send(inc.peer, "accept", accept)
         progressIn(h.context, inc)
+    }
+
+    /**
+     * Reopens the partial kept for ([peer], [key]) when it's for the same size, feeding its bytes
+     * into [digest]. Null to start fresh; a partial that can't be continued is deleted.
+     */
+    private fun resumePartial(context: Context, peer: Peer, key: String, size: Long, digest: MessageDigest): DownloadsWriter? {
+        val store = resume ?: return null
+        val kept = store.partial(peer.id, key) ?: return null
+        val uri = kept.uri.toUri()
+        if (kept.size == size) {
+            try {
+                return DownloadsWriter.resume(context, uri, size, digest).also { store.touchPartial(peer.id, key) }
+            } catch (e: Exception) {
+                Log.w(TAG, "can't continue partial file, starting over", e)
+                digest.reset()
+            }
+        }
+        DownloadsWriter.delete(context, uri)
+        store.removePartial(peer.id, key)
+        return null
     }
 
     private fun progressIn(context: Context, inc: Incoming, waiting: String? = null) {
@@ -888,10 +1046,15 @@ class FilesPlugin : Plugin {
                     outgoing = false, peerName = offer.peer.name, waiting = true, files = b.batch.files,
                 )
             }
-            s.launch { accept(offer.peer, streamId, offer.name, offer.size, offer.mime, offer.notificationId, offer.batch, offer.path) }
+            s.launch { accept(offer.peer, streamId, offer.name, offer.size, offer.mime, offer.notificationId, offer.batch, offer.path, offer.resumeKey) }
         } else {
             Notifications.cancel(h.context, offer.notificationId)
-            s.launch { reject(offer.peer, streamId, "declined") }
+            s.launch {
+                reject(offer.peer, streamId, "declined")
+                // Declining is deliberate: nothing kept for this file or batch is wanted any more.
+                offer.resumeKey?.let { forgetPartial(h.context, offer.peer.id, it) }
+                offer.batch?.noteKey?.let { resume?.removeBatch(offer.peer.id, it) }
+            }
         }
     }
 
@@ -928,6 +1091,13 @@ class FilesPlugin : Plugin {
         }
     }
 
+    /** Deletes a kept partial and its note. */
+    private fun forgetPartial(context: Context, peerId: String, key: String) {
+        val store = resume ?: return
+        store.partial(peerId, key)?.let { DownloadsWriter.delete(context, it.uri.toUri()) }
+        store.removePartial(peerId, key)
+    }
+
     override fun onChunk(peer: Peer, streamId: UUID, seq: Int, data: ByteArray) {
         val inc = incoming[peer.id] ?: return
         if (inc.streamId != streamId) return
@@ -959,30 +1129,53 @@ class FilesPlugin : Plugin {
         val inc = incoming[peer.id]?.takeIf { it.streamId == streamId } ?: return
         incoming.remove(peer.id)
         val elapsed = SystemClock.elapsedRealtime() - inc.startedAt
-        val ok = inc.received == inc.size && inc.digest.digest().toHex().equals(sha256, ignoreCase = true)
+        val actual = inc.verifySha ?: inc.digest.digest().toHex()
+        val ok = inc.received == inc.size && actual.equals(sha256, ignoreCase = true)
+        val h = host ?: return
         val s = scope ?: return
+        // A checksum mismatch is reported to the sender (it may otherwise count the file as sent).
+        if (inc.received == inc.size && !ok) {
+            h.send(peer, "cancel", JSONObject().put("streamId", streamId.toString()).put("reason", "checksum mismatch"))
+        }
         s.launch {
             inc.disk.close()
             inc.writerJob?.join()
-            val context = inc.writer.context
+            val context = h.context
             val b = inc.batch
+            val noteKey = b?.noteKey
             if (b == null) Notifications.cancel(context, inc.notificationId)
             fun fail(reason: String) {
-                inc.writer.abort()
+                inc.writer?.abort()
+                inc.resumeKey?.let { key ->
+                    resume?.removePartial(peer.id, key)
+                    // An earlier copy that no longer matches: leave that file alone, but don't trust the note.
+                    if (inc.writer == null && noteKey != null) resume?.forgetFinished(peer.id, noteKey, key)
+                }
                 if (b != null) return batchFileDone(b, inc, ok = false, reason = reason)
                 failed(context, inc.streamId, context.getString(R.string.files_receive_failed_named, inc.name), explain(context, reason, peer.name))
             }
             try {
                 if (!ok || inc.writeError != null) return@launch fail(if (inc.writeError != null) "write failed" else "verification failed")
-                inc.writer.commit()
+                val writer = inc.writer
+                if (writer == null) {
+                    // Already here from an earlier try, and the checksum matches: counts as received.
+                    return@launch batchFileDone(b ?: return@launch, inc, ok = true)
+                }
+                writer.commit()
+                inc.resumeKey?.let { key ->
+                    resume?.removePartial(peer.id, key)
+                    if (noteKey != null) {
+                        resume?.putFinished(peer.id, noteKey, key, ResumeStore.Finished(writer.uri.toString(), inc.fileKey, inc.size, actual.lowercase()))
+                    }
+                }
                 if (b != null) return@launch batchFileDone(b, inc, ok = true)
                 val open = PendingIntent.getActivity(
                     context, inc.notificationId,
-                    Intent(Intent.ACTION_VIEW).setDataAndType(inc.writer.uri, inc.mime)
+                    Intent(Intent.ACTION_VIEW).setDataAndType(writer.uri, inc.mime)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
                     PendingIntent.FLAG_IMMUTABLE,
                 )
-                Transfers.finish(inc.streamId, Transfers.State.DONE, fileUri = inc.writer.uri, mime = inc.mime)
+                Transfers.finish(inc.streamId, Transfers.State.DONE, fileUri = writer.uri, mime = inc.mime)
                 Notifications.event(
                     context,
                     context.getString(R.string.files_received, inc.name),
@@ -1021,11 +1214,15 @@ class FilesPlugin : Plugin {
             if (b.finished) return
             b.finished = true
         }
+        val ok = b.results.values.count { it }
+        val total = b.batch.files
+        // The resume note goes once nothing is left to continue: all received, or cancelled/declined.
+        if (ok == total || b.decision == Decision.CANCELLED || b.decision == Decision.DECLINED) {
+            b.noteKey?.let { resume?.removeBatch(b.peer.id, it) }
+        }
         val context = host?.context ?: return
         Notifications.cancel(context, b.notificationId)
         if (!b.started) return
-        val ok = b.results.values.count { it }
-        val total = b.batch.files
         val id = b.batch.id
         val open = PendingIntent.getActivity(context, b.notificationId, FolderOpener.intent(context, b.savedTo), PendingIntent.FLAG_IMMUTABLE)
         when {
@@ -1077,10 +1274,19 @@ class FilesPlugin : Plugin {
     private fun abortIncoming(inc: Incoming, notify: Boolean, reason: String = "", endsBatch: Boolean = false) {
         if (!incoming.remove(inc.peer.id, inc)) return
         inc.disk.close()
-        inc.writerJob?.cancel()
         val s = scope
+        // A dropped connection (or ClipSync stopping) keeps a resumable partial; any deliberate end deletes it.
+        val keep = reason == "connection lost" && inc.resumeKey != null
+        if (!keep) inc.writerJob?.cancel() // when keeping, let queued data reach the disk first
         val cleanup = {
-            inc.writer.abort()
+            val key = inc.resumeKey
+            if (keep && key != null) {
+                inc.writer?.keep()
+                resume?.touchPartial(inc.peer.id, key)
+            } else {
+                inc.writer?.abort()
+                if (key != null && inc.writer != null) resume?.removePartial(inc.peer.id, key)
+            }
             locks?.release()
         }
         if (s != null) s.launch { inc.writerJob?.join(); cleanup() } else cleanup()

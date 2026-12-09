@@ -55,11 +55,14 @@ data class PairedPeer(
     /** "Connect by IP" fallback set by the user, for networks that block mDNS. */
     val manualHost: String? = null,
     val manualPort: Int = 0,
+    /** The Mac's IPv6 from its pairing code (link-local, no zone), tried when IPv4 fails. */
+    val host6: String? = null,
 ) {
     internal fun toJson() = JSONObject()
         .put("id", id).put("name", name)
         .put("lastHost", lastHost ?: JSONObject.NULL).put("lastPort", lastPort)
         .put("manualHost", manualHost ?: JSONObject.NULL).put("manualPort", manualPort)
+        .put("host6", host6 ?: JSONObject.NULL)
 
     internal companion object {
         fun fromJson(o: JSONObject) = PairedPeer(
@@ -69,6 +72,7 @@ data class PairedPeer(
             lastPort = o.optInt("lastPort"),
             manualHost = o.optString("manualHost").takeIf { it.isNotEmpty() && !o.isNull("manualHost") },
             manualPort = o.optInt("manualPort"),
+            host6 = o.optString("host6").takeIf { it.isNotEmpty() && !o.isNull("host6") },
         )
     }
 }

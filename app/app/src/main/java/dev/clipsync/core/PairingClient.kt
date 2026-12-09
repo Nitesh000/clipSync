@@ -30,8 +30,18 @@ import java.net.URLDecoder
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
-/** Parsed `clipsync://pair?v=1&id=…&n=…&k=…` link. Optional `h`/`p` give an address for networks without mDNS. */
-class PairLink(val serverId: String, val name: String, val pairingKey: ByteArray, val host: String?, val port: Int?) {
+/**
+ * Parsed `clipsync://pair?v=1&id=…&n=…&k=…` link. Optional `h`/`p` give an address for networks
+ * without mDNS; optional `h6` is the Mac's IPv6 (link-local, no zone) on the same port.
+ */
+class PairLink(
+    val serverId: String,
+    val name: String,
+    val pairingKey: ByteArray,
+    val host: String?,
+    val port: Int?,
+    val host6: String? = null,
+) {
     companion object {
         fun parse(raw: String): PairLink? = runCatching {
             val uri = URI(raw.trim())
@@ -45,7 +55,8 @@ class PairLink(val serverId: String, val name: String, val pairingKey: ByteArray
             val id = q["id"]?.takeIf { it.isNotBlank() } ?: return null
             val key = Base64.getUrlDecoder().decode(q["k"] ?: return null)
             if (key.size != Crypto.KEY_LEN) return null
-            PairLink(id, q["n"]?.takeIf { it.isNotBlank() } ?: "Mac", key, q["h"], q["p"]?.toIntOrNull())
+            val h6 = q["h6"]?.let(LanAddress::normalize)?.takeIf { LanAddress.ipv6Bytes(it) != null }
+            PairLink(id, q["n"]?.takeIf { it.isNotBlank() } ?: "Mac", key, q["h"], q["p"]?.toIntOrNull(), h6)
         }.getOrNull()
     }
 }
@@ -62,9 +73,12 @@ sealed class PairState {
 /** QR link → find server → `core.pair_request` → `core.pair_ok` → store device key. */
 class PairingClient(private val app: App) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lan = LanNetwork(app)
     private val http = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        .socketFactory(lan.socketFactory)
+        .dns(lan.dns)
         .build()
     private var job: Job? = null
 
@@ -82,6 +96,8 @@ class PairingClient(private val app: App) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "pairing failed", e)
                 PairState.Failed(e.message ?: "Pairing didn't finish. Try again.")
+            } finally {
+                link.pairingKey.fill(0)
             }
         }
     }
@@ -96,9 +112,11 @@ class PairingClient(private val app: App) {
     }
 
     private suspend fun pair(link: PairLink, manualHost: String?, manualPort: Int?): PairState {
-        val (host, port) = when {
-            manualHost != null && manualPort != null -> manualHost to manualPort
-            link.host != null && link.port != null -> link.host to link.port
+        // IPv4 first, then the IPv6 fallback (some Wi-Fi networks break IPv4 between devices).
+        val candidates: List<Pair<String, Int>> = when {
+            manualHost != null && manualPort != null -> listOf(LanAddress.normalize(manualHost) to manualPort)
+            link.port != null && (link.host != null || link.host6 != null) ->
+                listOfNotNull(link.host?.let { it to link.port }, link.host6?.let { it to link.port })
             else -> {
                 _state.value = PairState.Searching
                 val server = withTimeoutOrNull(20_000) {
@@ -109,14 +127,55 @@ class PairingClient(private val app: App) {
                 } ?: return PairState.Failed(
                     "Couldn't find ${link.name} on this network. Check both devices are on the same Wi-Fi, or enter its address.",
                 )
-                server.host to server.port
+                (listOf(server.host) + server.hosts6).distinct().map { it to server.port }
             }
         }
 
-        _state.value = PairState.Connecting("$host:$port")
-        val result = CompletableDeferred<Result<ByteArray>>()
+        val errors = ArrayList<Throwable>()
+        for ((host, port) in candidates) {
+            when (val attempt = attempt(link, host, port)) {
+                is Attempt.Paired -> {
+                    app.peers.add(
+                        PairedPeer(id = link.serverId, name = link.name, lastHost = host, lastPort = port, host6 = link.host6),
+                        attempt.key,
+                    )
+                    attempt.key.fill(0)
+                    link.pairingKey.fill(0)
+                    break
+                }
+                // Reached the Mac, which answered: that's the outcome, no other address will do better.
+                is Attempt.Failed -> {
+                    link.pairingKey.fill(0)
+                    return PairState.Failed(attempt.message)
+                }
+                is Attempt.Unreachable -> errors += attempt.error
+            }
+        }
+        if (errors.size == candidates.size) {
+            link.pairingKey.fill(0)
+            return PairState.Failed(lan.explain(errors, link.name))
+        }
+        app.settings.setSyncEnabled(true)
+        app.ensureSyncRunning()
+        return PairState.Paired(link.name)
+    }
+
+    private sealed class Attempt {
+        class Paired(val key: ByteArray) : Attempt()
+        /** The Mac answered and pairing ended (declined, expired, wrong code…). */
+        class Failed(val message: String) : Attempt()
+        /** Never reached the Mac at this address. */
+        class Unreachable(val error: Throwable) : Attempt()
+    }
+
+    /** One pairing try at [host]:[port]. */
+    private suspend fun attempt(link: PairLink, host: String, port: Int): Attempt {
+        _state.value = PairState.Connecting(LanAddress.format(host, port))
+        val result = CompletableDeferred<Attempt>()
+        var opened = false
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                opened = true
                 val body = JSONObject()
                     .put("deviceId", app.identity.deviceId)
                     .put("name", app.identity.name.value)
@@ -136,18 +195,18 @@ class PairingClient(private val app: App) {
                 when (env.type) {
                     "pair_ok" -> {
                         val key = runCatching { Base64.getUrlDecoder().decode(env.body.getString("deviceKey")) }.getOrNull()
-                        if (key == null || key.size != Crypto.KEY_LEN) {
-                            result.complete(Result.failure(IllegalStateException("Pairing didn't finish. Show a new code on your Mac and try again.")))
-                        } else {
-                            result.complete(Result.success(key))
-                        }
+                        result.complete(
+                            if (key == null || key.size != Crypto.KEY_LEN) {
+                                Attempt.Failed("Pairing didn't finish. Show a new code on your Mac and try again.")
+                            } else {
+                                Attempt.Paired(key)
+                            },
+                        )
                     }
                     "error" -> result.complete(
-                        Result.failure(
-                            IllegalStateException(
-                                if (env.body.optString("code") == "declined") "Pairing was declined on ${link.name}."
-                                else env.body.optString("message").ifBlank { "Pairing failed" },
-                            ),
+                        Attempt.Failed(
+                            if (env.body.optString("code") == "declined") "Pairing was declined on ${link.name}."
+                            else env.body.optString("message").ifBlank { "Pairing failed" },
                         ),
                     )
                 }
@@ -155,28 +214,25 @@ class PairingClient(private val app: App) {
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(Protocol.CLOSE_NORMAL, null)
-                result.complete(Result.failure(IllegalStateException(closeMessage(code, reason))))
+                result.complete(Attempt.Failed(closeMessage(code, reason)))
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                result.complete(Result.failure(IllegalStateException("Couldn't reach your Mac. Make sure both devices are on the same Wi-Fi.")))
+                result.complete(
+                    if (opened) Attempt.Failed("The connection to ${link.name} dropped while pairing. Show a new code and try again.")
+                    else Attempt.Unreachable(t),
+                )
             }
         }
-        val ws = http.newWebSocket(Request.Builder().url(Protocol.url(host, port, pair = true)).build(), listener)
+        val ws = http.newWebSocket(Request.Builder().url(Protocol.url(LanAddress.urlHost(host), port, pair = true)).build(), listener)
         try {
-            val key = withTimeout(150_000) { result.await() }.getOrThrow()
-            app.peers.add(PairedPeer(id = link.serverId, name = link.name, lastHost = host, lastPort = port), key)
-            key.fill(0)
-            ws.close(Protocol.CLOSE_NORMAL, "paired")
+            val outcome = withTimeout(150_000) { result.await() }
+            if (outcome is Attempt.Paired) ws.close(Protocol.CLOSE_NORMAL, "paired") else ws.cancel()
+            return outcome
         } catch (e: Throwable) {
             ws.cancel()
             throw e
-        } finally {
-            link.pairingKey.fill(0)
         }
-        app.settings.setSyncEnabled(true)
-        app.ensureSyncRunning()
-        return PairState.Paired(link.name)
     }
 
     private fun closeMessage(code: Int, reason: String) = when (code) {

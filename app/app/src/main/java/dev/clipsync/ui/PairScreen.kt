@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import dev.clipsync.core.LanAddress
 import dev.clipsync.app
 import dev.clipsync.core.PairLink
 import dev.clipsync.core.PairState
@@ -65,9 +66,9 @@ fun PairScreen(initialLink: String?, onClose: () -> Unit) {
             Toast.makeText(context, "That isn't a valid ClipSync pairing code.", Toast.LENGTH_SHORT).show()
             return
         }
-        val host = address.substringBeforeLast(':', "").ifBlank { null }
-        val port = address.substringAfterLast(':', "").toIntOrNull()
-        pairing.start(parsed, host, port)
+        // "192.168.1.6:57889", "[fe80::1]:57889", or just the address (the code's port is used).
+        val typed = LanAddress.parseHostPort(address)
+        pairing.start(parsed, typed?.first, typed?.second ?: parsed.port)
     }
 
     LaunchedEffect(initialLink) {

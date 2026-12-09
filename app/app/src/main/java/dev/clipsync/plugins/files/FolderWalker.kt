@@ -10,7 +10,8 @@ import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 
 /** A file found inside a folder the user picked (Storage Access Framework tree). */
-class FolderEntry(val uri: Uri, val name: String, val path: String, val size: Long, val mime: String)
+/** [lastModified] is ms since the epoch, or null if the provider doesn't say. */
+class FolderEntry(val uri: Uri, val name: String, val path: String, val size: Long, val mime: String, val lastModified: Long?)
 
 class FolderContents(val name: String, val files: List<FolderEntry>) {
     val bytes: Long get() = files.sumOf { it.size }
@@ -24,7 +25,9 @@ class TooManyFilesException : Exception()
  * folders yield nothing. Symbolic links don't exist in SAF trees.
  */
 object FolderWalker {
-    private val COLUMNS = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE)
+    private val COLUMNS = arrayOf(
+        Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED,
+    )
 
     /** Throws [TooManyFilesException] past [limit] files. */
     fun walk(context: Context, treeUri: Uri, limit: Int = Batch.MAX_FILES): FolderContents {
@@ -37,7 +40,7 @@ object FolderWalker {
             val children = ArrayList<Array<Any?>>()
             context.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId), COLUMNS, null, null, null)?.use { c ->
                 while (c.moveToNext()) {
-                    children += arrayOf(c.getString(0), c.getString(1), c.getString(2), if (c.isNull(3)) -1L else c.getLong(3))
+                    children += arrayOf(c.getString(0), c.getString(1), c.getString(2), if (c.isNull(3)) -1L else c.getLong(3), if (c.isNull(4)) null else c.getLong(4))
                 }
             }
             children.sortWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it[1] as String? ?: "" })
@@ -54,7 +57,7 @@ object FolderWalker {
                     if (out.size >= limit) throw TooManyFilesException()
                     out += FolderEntry(
                         DocumentsContract.buildDocumentUriUsingTree(treeUri, id), name, "$prefix/$name",
-                        (child[3] as Long).coerceAtLeast(0), DownloadsWriter.guessMime(name, mime),
+                        (child[3] as Long).coerceAtLeast(0), DownloadsWriter.guessMime(name, mime), child[4] as Long?,
                     )
                 }
             }

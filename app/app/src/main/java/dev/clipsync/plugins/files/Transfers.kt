@@ -32,6 +32,8 @@ object Transfers {
         val detail: String? = null,
         /** When bytes started moving (speed is measured from here). */
         val startedAt: Long = SystemClock.elapsedRealtime(),
+        /** [done] at [startedAt]: a resumed file or a batch after a reconnect doesn't count those bytes as speed. */
+        val startDone: Long = 0,
         val fileUri: Uri? = null,
         val mime: String? = null,
         /** Batches only (a folder or several files): file count, and files handled so far. 0 for a single file. */
@@ -70,14 +72,13 @@ object Transfers {
         _list.update { list ->
             val old = list.firstOrNull { it.id == id }
             val running = total > 0 && waiting == null
-            val startedAt = when {
-                old == null || (old.state != State.RUNNING && running) -> now
-                else -> old.startedAt
-            }
-            val bps = if (running) done * 1000 / (now - startedAt).coerceAtLeast(1) else 0
+            val restart = old == null || (old.state != State.RUNNING && running)
+            val startedAt = if (restart) now else old!!.startedAt
+            val startDone = if (restart) done else old!!.startDone
+            val bps = if (running) (done - startDone).coerceAtLeast(0) * 1000 / (now - startedAt).coerceAtLeast(1) else 0
             val info = Info(
                 id, name, peerName, outgoing, total, done, bps,
-                if (running) State.RUNNING else State.WAITING, waiting, startedAt, old?.fileUri, old?.mime,
+                if (running) State.RUNNING else State.WAITING, waiting, startedAt, startDone, old?.fileUri, old?.mime,
                 files, filesDone, old?.folder,
             )
             result = info
@@ -100,7 +101,7 @@ object Transfers {
             if (!old.active) return@update list // first outcome wins (e.g. cancelled before a late failure)
             val now = SystemClock.elapsedRealtime()
             val done = if (state == State.DONE) old.total else old.done
-            val bps = if (state == State.DONE) done * 1000 / (now - old.startedAt).coerceAtLeast(1) else old.bytesPerSecond
+            val bps = if (state == State.DONE) (done - old.startDone).coerceAtLeast(0) * 1000 / (now - old.startedAt).coerceAtLeast(1) else old.bytesPerSecond
             upsert(
                 list,
                 old.copy(
@@ -108,6 +109,18 @@ object Transfers {
                     filesDone = filesDone ?: old.filesDone, folder = folder ?: old.folder,
                 ),
             )
+        }
+    }
+
+    /**
+     * [bytes] that count toward progress but didn't move just now (a resumed file's start, a file
+     * skipped because the receiver already has it), so they don't inflate the speed.
+     */
+    fun discount(id: UUID, bytes: Long) {
+        if (bytes <= 0) return
+        _list.update { list ->
+            val old = list.firstOrNull { it.id == id }?.takeIf { it.state == State.RUNNING } ?: return@update list
+            upsert(list, old.copy(startDone = old.startDone + bytes))
         }
     }
 

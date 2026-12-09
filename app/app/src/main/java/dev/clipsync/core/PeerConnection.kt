@@ -69,6 +69,9 @@ class PeerConnection(
     private val storedName: String,
     private val key: ByteArray,
     private val url: HttpUrl,
+    /** The address as people see it and as it's remembered (the URL may carry a placeholder for IPv6). */
+    val host: String = url.host,
+    val port: Int = url.port,
     private val replay: ReplayWindow,
     private val listener: Listener,
 ) {
@@ -81,7 +84,8 @@ class PeerConnection(
         fun onUnpairedByPeer(conn: PeerConnection)
     }
 
-    data class CloseResult(val code: Int, val reason: String, val wasConnected: Boolean)
+    /** [error]: why the socket failed, when it did (to explain it in plain words). */
+    data class CloseResult(val code: Int, val reason: String, val wasConnected: Boolean, val error: Throwable? = null)
 
     @Volatile private var socket: WebSocket? = null
     @Volatile private var remotePlugins: Map<String, Int>? = null
@@ -91,7 +95,7 @@ class PeerConnection(
     private val closed = CompletableDeferred<CloseResult>()
     private val lock = Any()
 
-    val address: String get() = "${url.host}:${url.port}"
+    val address: String get() = LanAddress.format(host, port)
 
     /** Connects and suspends until the session ends. Cancelling closes the socket. */
     suspend fun run(): CloseResult {
@@ -140,8 +144,8 @@ class PeerConnection(
         if (remotePlugins != null) recomputeActive()
     }
 
-    private fun finish(code: Int, reason: String) {
-        closed.complete(CloseResult(code, reason, connected))
+    private fun finish(code: Int, reason: String, error: Throwable? = null) {
+        closed.complete(CloseResult(code, reason, connected, error))
     }
 
     private val wsListener = object : WebSocketListener() {
@@ -167,7 +171,7 @@ class PeerConnection(
                 401, 404 -> Protocol.CLOSE_UNKNOWN_DEVICE
                 else -> -1
             }
-            finish(code, t.message ?: t.javaClass.simpleName)
+            finish(code, t.message ?: t.javaClass.simpleName, t)
         }
     }
 

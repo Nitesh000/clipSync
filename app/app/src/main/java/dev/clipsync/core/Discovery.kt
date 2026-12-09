@@ -21,9 +21,12 @@ data class ServerInfo(
     /** Server device id from TXT `id`; empty if the record didn't carry one. */
     val id: String,
     val name: String,
+    /** IPv4 when there is one (tried first), else the best IPv6. */
     val host: String,
     val port: Int,
     val protocol: Int,
+    /** Every IPv6 address it announced, best first, link-local included (the IPv6 fallback). */
+    val hosts6: List<String> = emptyList(),
 )
 
 sealed class DiscoveryEvent {
@@ -186,7 +189,8 @@ class Discovery(context: Context) {
 
         @SuppressLint("NewApi")
         internal fun toServerInfo(info: NsdServiceInfo, addresses: List<InetAddress>): ServerInfo? {
-            val host = pickAddress(addresses) ?: return null
+            val (v4, v6) = addresses.split()
+            val host = v4.firstOrNull() ?: v6.firstOrNull() ?: return null
             val attrs = info.attributes ?: emptyMap()
             fun attr(k: String) = attrs[k]?.toString(Charsets.UTF_8)
             return ServerInfo(
@@ -196,13 +200,8 @@ class Discovery(context: Context) {
                 host = host,
                 port = info.port,
                 protocol = attr("v")?.toIntOrNull() ?: 0,
+                hosts6 = v6,
             )
-        }
-
-        /** Prefer IPv4; avoid link-local IPv6 (needs a scope id that URLs handle poorly). */
-        private fun pickAddress(addresses: List<InetAddress>): String? {
-            addresses.firstOrNull { it is Inet4Address }?.let { return it.hostAddress }
-            return addresses.firstOrNull { !it.isLinkLocalAddress }?.hostAddress
         }
     }
 }
