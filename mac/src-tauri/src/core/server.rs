@@ -63,10 +63,38 @@ pub(crate) async fn bind(ip: IpAddr, preferred: u16) -> std::io::Result<TcpListe
     TcpListener::bind((ip, 0)).await
 }
 
+/// An IPv6-only listener on `port`, next to the IPv4 one. Phones fall back
+/// to IPv6 when IPv4 between the two devices doesn't work (some routers and
+/// phones break IPv4 between Wi-Fi clients while IPv6 still flows). None if
+/// this Mac has no IPv6.
+pub(crate) fn bind_v6(port: u16) -> Option<TcpListener> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let addr: SocketAddr = (std::net::Ipv6Addr::UNSPECIFIED, port).into();
+    let make = || -> std::io::Result<TcpListener> {
+        let s = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
+        s.set_only_v6(true)?;
+        s.set_reuse_address(true)?;
+        s.set_nonblocking(true)?;
+        s.bind(&addr.into())?;
+        s.listen(128)?;
+        TcpListener::from_std(s.into())
+    };
+    match make() {
+        Ok(l) => Some(l),
+        Err(e) => {
+            tracing::info!("no IPv6 listener on port {port}: {e}");
+            None
+        }
+    }
+}
+
 pub(crate) async fn accept_loop(inner: Arc<Inner>, listener: TcpListener) {
     loop {
         match listener.accept().await {
             Ok((stream, addr)) => {
+                // Every attempt is logged, so "the phone can't connect" can
+                // always be told apart from "nothing ever arrived".
+                tracing::info!(%addr, "incoming connection");
                 let _ = stream.set_nodelay(true);
                 tokio::spawn(handle_socket(inner.clone(), stream, addr));
             }
@@ -116,7 +144,7 @@ async fn handle_socket(inner: Arc<Inner>, stream: TcpStream, addr: SocketAddr) {
     let ws = match tokio_tungstenite::accept_hdr_async_with_config(stream, cb, Some(ws_config())).await {
         Ok(ws) => ws,
         Err(e) => {
-            tracing::debug!(%addr, "websocket handshake failed: {e}");
+            tracing::info!(%addr, "websocket handshake failed: {e}");
             return;
         }
     };

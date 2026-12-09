@@ -196,6 +196,13 @@ impl Core {
         tracing::info!(port, "listening");
 
         let mut tasks = vec![tokio::spawn(server::accept_loop(inner.clone(), listener))];
+        // Listening on every IPv4 address: take IPv6 too, same port.
+        if inner.opts_bind == IpAddr::V4(Ipv4Addr::UNSPECIFIED) {
+            if let Some(v6) = server::bind_v6(port) {
+                tracing::info!(port, "listening on IPv6 too");
+                tasks.push(tokio::spawn(server::accept_loop(inner.clone(), v6)));
+            }
+        }
         if inner.opts_advertise {
             match Discovery::start(&inner.identity.device_id(), &inner.identity.name(), port) {
                 Ok(d) => *inner.discovery.lock().unwrap() = Some(Arc::new(d)),
@@ -333,7 +340,8 @@ impl Core {
         let ip = discovery::primary_ipv4().map(|ip| ip.to_string());
         let host = host.map(str::to_owned).or(ip);
         let direct = host.as_deref().map(|h| (h, self.port()));
-        let session = PairingSession::new(&self.inner.identity.device_id(), &self.inner.identity.name(), direct);
+        let session = PairingSession::new(&self.inner.identity.device_id(), &self.inner.identity.name(), direct)
+            .with_v6(discovery::primary_ipv6_link_local());
         let info = PairingInfo { uri: session.uri.clone(), expires_at: session.expires_at, addresses: self.addresses() };
         *self.inner.pairing.lock().unwrap() = Some(session);
         info
@@ -657,6 +665,10 @@ impl PluginHost for Host {
 
     fn server_port(&self) -> u16 {
         self.inner().map(|i| i.port.load(Ordering::SeqCst)).unwrap_or(0)
+    }
+
+    fn data_dir(&self) -> std::path::PathBuf {
+        self.inner().map(|i| i.identity.dir().to_path_buf()).unwrap_or_else(|_| identity::data_dir())
     }
 
     async fn call_plugin(&self, plugin_id: &str, cmd: &str, args: Value) -> Result<Value> {

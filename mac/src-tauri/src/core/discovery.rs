@@ -93,6 +93,17 @@ pub fn primary_ipv4() -> Option<IpAddr> {
         .map(|i| i.ip())
 }
 
+/// This Mac's IPv6 link-local address on Wi-Fi/Ethernet (`en*`), for the
+/// pairing QR's `h6`. Link-local works on any shared network, even when
+/// IPv4 between devices doesn't. Sent without a zone: the phone adds its own
+/// Wi-Fi interface.
+pub fn primary_ipv6_link_local() -> Option<std::net::Ipv6Addr> {
+    if_addrs::get_if_addrs().unwrap_or_default().into_iter().find_map(|i| match i.ip() {
+        IpAddr::V6(v6) if i.name.starts_with("en") && v6.segments()[0] & 0xffc0 == 0xfe80 => Some(v6),
+        _ => None,
+    })
+}
+
 fn mdns_hostname() -> String {
     let raw = hostname::get().ok().and_then(|h| h.into_string().ok()).unwrap_or_else(|| "clipsync".into());
     let base = raw.trim_end_matches('.').trim_end_matches(".local");

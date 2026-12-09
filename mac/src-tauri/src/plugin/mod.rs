@@ -92,6 +92,8 @@ pub trait PluginHost: Send + Sync {
     fn seal_for(&self, peer_id: &str, plain: &crate::core::frame::Plain) -> Result<Vec<u8>>;
     /// Our WebSocket port.
     fn server_port(&self) -> u16;
+    /// The app's private data folder (config, resume notes).
+    fn data_dir(&self) -> std::path::PathBuf;
 }
 
 // ---------------------------------------------------------------------------

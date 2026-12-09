@@ -28,9 +28,10 @@ These stay the same on the wire: `_clipsync._tcp`, `clipsync://pair`, and the `n
 
 ## Pairing
 
-- QR: `clipsync://pair?v=1&id=<serverId>&n=<name>&k=<key>[&h=<host>&p=<port>]`.
+- QR: `clipsync://pair?v=1&id=<serverId>&n=<name>&k=<key>[&h=<host>&p=<port>][&h6=<ipv6>]`.
   - `h`/`p` are optional. When present, the phone connects directly and skips mDNS, which helps the emulator and networks that block multicast.
   - The Mac includes `h` = its primary LAN IPv4 (or an override such as `10.0.2.2`) and `p` = its port.
+  - `h6` (optional, added 2026-12-09): the Mac's IPv6 link-local address on Wi-Fi/Ethernet, **without** a zone (`fe80::141f:e0e8:48fe:ffd9`), on the same port `p`. See "IPv6 fallback" under Discovery.
   - Values are RFC 3986 percent-encoded: a space is `%20`, never `+`.
   - `k` is base64url with **no padding** (32 bytes).
 - The window is 2 min. The pairing key is single-use: it is consumed on success or decline, but not on a failed decrypt.
@@ -115,6 +116,36 @@ Additive and optional, so `files` stays `v: 1`. An older receiver ignores the ne
 - **Transfers UI:** a batch shows as one row: the name, files done of total, bytes done of total, speed. Cancel on that row cancels the batch.
 - **Fast transfer:** a batch whose total `bytes` is ≥ 100 000 000 asks for the direct link before its first file (`request.bytes` = the batch total), even if every file in it is small. The busy rule already covers queued files, so the link stays up for the whole batch.
 
+### files v1 additions: resume (app 0.3.0, proposed by Mac 2026-12-08)
+
+An interrupted file continues from the byte it stopped at instead of starting over, in both directions. Additive and optional, so `files` stays `v: 1`: an older peer ignores the new fields and every retry starts from 0, as before.
+
+- **Three optional fields:**
+  - `offer.resumeKey` (string, 16–128 chars of `[0-9a-z-]`): the sender's stable id for **these exact bytes**. Same key ⇒ same content. Derive it from where the file lives plus its size and last-modified time, e.g. the first 32 hex chars of SHA-256(`"<platform>\n<path or content URI>\n<size>\n<mtime>"`). It must change whenever the content can have changed. A sender that can't get a trustworthy last-modified time leaves `resumeKey` out (that file just isn't resumable). Sending `resumeKey` also means "I understand `accept.offset`".
+  - `batch.key` (same rules): a stable id for **the same selection**, so sending the same folder again after a failure continues it (same folder on the receiver, finished files skipped). Sender: first 32 hex chars of SHA-256 of the batch's `resumeKey`s joined with `"\n"`, in offer order. Left out if any file of the batch has no `resumeKey`. `batch.id` stays a fresh UUID per send.
+  - `accept.offset` (u64): only when the offer had `resumeKey`. The number of bytes the receiver already has, `0 < offset ≤ size`. Absent or 0 = start from byte 0.
+- **Sender, on `accept {offset: k}`:**
+  - Sends bytes `k..size` as chunks. `seq` still starts at 0.
+  - `done.sha256` is still the SHA-256 of the **whole** file: hash bytes `0..k` locally (read, don't send), then the rest as it goes out.
+  - `k == size`: send no chunks, just `done`.
+  - `k > size`: send `cancel {reason: "invalid offset"}` and fail that file. Like any per-file failure, it doesn't stop the batch.
+  - Hashing `0..k` takes time before the first chunk (seconds for a multi-GB file; with `k == size` the whole file is hashed before `done`). **Receivers must allow ≥ 60 s between `accept` and the first chunk/`done` of a resumed file.** (Mac: only the 300 s batch watchdog. Android: no receive idle timer.)
+- **Receiver, what it keeps:**
+  - A partial file is kept **only** when the connection drops (or the app quits) mid-file, and only if its offer had `resumeKey`. Every deliberate end deletes it: a cancel from either side, a decline, a checksum mismatch, a write error, an out-of-order chunk.
+  - A partial belongs to (peer `deviceId`, `resumeKey`) and must have the same `size`. Another peer can never continue it.
+  - For a batch with `key`, an **unfinished-batch note** per (peer, `batch.key`): the top-level folders it created, and for each file that finished, `resumeKey → {path, size, sha256}`.
+  - Deleted when: the file finishes (partial note); the batch finishes with every file received, or the user cancels or declines it (batch note). Anything untouched for **24 h** is deleted, partial file included (finished files are never deleted). Nothing else is kept: no transfer history.
+- **Receiver, on an offer with `resumeKey`:**
+  - Ask-mode asks as usual (a batch once).
+  - Batch note says this file already finished, and that file still exists with the same size → `accept {offset: size}`. On `done`, compare `sha256` with the stored hash: equal → it counts as received (nothing is written); different → `cancel {reason: "checksum mismatch"}`, leave the existing file alone, and forget that note entry. **Deliberately not retried within that batch** (the next send of it starts that file fresh): a mismatch under the same `resumeKey` shouldn't happen, and retrying could loop. Don't "fix" this.
+  - Otherwise a kept partial with the same size and `0 < length ≤ size` → re-hash its bytes locally (to restart the running SHA-256), truncate any extra, then `accept {offset: length}`.
+  - Otherwise start fresh, as today.
+  - A re-sent batch with the same `key` (new `batch.id` is fine) reuses the note's top-level folders if they still exist, instead of making `Photos (1)`.
+- **Retrying after a drop (both sides as sender):** if the connection drops mid-file, wait up to **2 min** for the peer to reconnect, then re-offer that file with a fresh `streamId` and the same `resumeKey`/`batch`, up to **3 attempts** in all; a file that drops on every try fails and the batch carries on. If the peer doesn't come back within the wait, the batch stops ("The device disconnected."). A cancel during the wait ends it. (Android already retried; the Mac now does too.)
+- **Where (Mac):** notes in `~/Library/Application Support/ClipSync/resume/`; the partial stays where it was being written, as `<name>.part`. Android: notes in app-private storage; the partial wherever it writes today (a pending MediaStore Downloads row, `IS_PENDING=1`; the note keeps its content URI, and a finished file counts as gone if that URI no longer reports the stored size).
+- **Which files get a `resumeKey`:** Mac: every regular file (path, size, mtime in ns). Android: SAF documents with a non-zero `COLUMN_LAST_MODIFIED`; MediaStore shares (`DATE_MODIFIED`, seconds); not FileProvider shares that expose only name and size, and not spooled streams.
+- **UI:** progress starts at `offset`, so a resumed file shows its real position (e.g. 45% at once).
+
 ## Performance
 
 The target is to be faster than AirDrop. The Mac side does about 1.2 GB/s each way on loopback.
@@ -145,6 +176,14 @@ ClipSync is meant to stay on all the time, so idle cost must be close to zero.
 
 - `_clipsync._tcp`, with TXT records `id`, `n`, and `v=1`. The instance name is the Mac's ComputerName.
 - The Mac reuses its last port across restarts, which keeps "connect by IP" stable.
+
+### IPv6 fallback (Mac 2026-12-09)
+
+Why: two users (one is ours, OnePlus CPH2723 / Android 17 on a home router) had phone and Mac on the same Wi-Fi with **IPv4 between them broken**: ARP between the two clients fails in both directions (phone `ip neigh`: Mac `FAILED`, router `REACHABLE`), so every IPv4 connection fails with "No route to host", while **IPv6 link-local between them works** (verified with nc both ways). Both devices used private (randomized) Wi-Fi MACs. The phone said "Couldn't reach your Mac".
+
+- **Mac:** also listens on IPv6 (`[::]`, v6-only socket) on the **same port** as IPv4. Bonjour already answers AAAA for the Mac's host name, including its `fe80::` address. The pairing QR carries `h6`.
+- **Phone, connecting (pairing and sync):** try IPv4 candidates first, as today. If they fail, try the Mac's IPv6 addresses on the same port: `h6` from the QR, and the IPv6 addresses from Bonjour resolution. For a link-local (`fe80::/10`) address, add the **phone's** Wi-Fi interface as the zone (e.g. `%wlan0`, or the `Network`'s interface). Prefer a global/ULA address over link-local when both exist. Remember the address that worked as `lastHost` (store link-local without the zone and re-add it).
+- The Mac sees such a connection from `[fe80::…%en0]:port`; nothing else changes. Pairing, auth and every message are identical.
 
 ## Phase 2 (agreed): `notify` v1 (phone notifications → Mac)
 

@@ -41,6 +41,15 @@ impl PairingSession {
         Self { key, expires_at: now_ms() + PAIRING_TTL_MS, uri, busy: false }
     }
 
+    /// Also offer an IPv6 link-local address (`&h6=`, no zone): the phone
+    /// tries it, on the same port, when `h` doesn't answer.
+    pub fn with_v6(mut self, v6: Option<std::net::Ipv6Addr>) -> Self {
+        if let Some(a) = v6 {
+            self.uri.push_str(&format!("&h6={}", percent_encode(&a.to_string())));
+        }
+        self
+    }
+
     pub fn expired(&self) -> bool {
         now_ms() > self.expires_at
     }
@@ -72,6 +81,8 @@ mod tests {
         assert_eq!(crate::core::crypto::b64url_decode(k).unwrap(), s.key);
         assert!(!s.expired());
         let s = PairingSession::new("a", "b", Some(("10.0.2.2", 5000)));
+        let v6 = PairingSession::new("a", "b", Some(("192.168.1.6", 5000))).with_v6("fe80::141f:e0e8:48fe:ffd9".parse().ok());
+        assert!(v6.uri.ends_with("&h=192.168.1.6&p=5000&h6=fe80%3A%3A141f%3Ae0e8%3A48fe%3Affd9"), "{}", v6.uri);
         assert!(s.uri.ends_with("&h=10.0.2.2&p=5000"));
     }
 }

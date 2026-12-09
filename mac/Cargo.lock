@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "clipsync"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -422,6 +422,7 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "socket2",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
@@ -438,7 +439,7 @@ dependencies = [
 
 [[package]]
 name = "clipsync-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "qrcode",
  "serde_json",

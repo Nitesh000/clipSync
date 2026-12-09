@@ -1,6 +1,6 @@
 [package]
 name = "clipsync"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Share clipboard and files with paired devices on the same Wi-Fi"
 default-run = "clipsync-app"
@@ -53,6 +53,7 @@ objc2-app-kit = { version = "0.3", optional = true, default-features = false, fe
 # core
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = "0.30"
+socket2 = "0.6"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 mdns-sd = "0.22"
 if-addrs = "0.15"

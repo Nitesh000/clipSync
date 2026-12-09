@@ -450,7 +450,7 @@ async fn hello_is_validated() {
 async fn pairing_uri_carries_direct_address() {
     let mac = start_mac().await;
     let info = mac.core.start_pairing_with_host(Some("10.0.2.2"));
-    assert!(info.uri.ends_with(&format!("&h=10.0.2.2&p={}", mac.port)), "{}", info.uri);
+    assert!(info.uri.contains(&format!("&h=10.0.2.2&p={}", mac.port)), "{}", info.uri);
 }
 
 /// Phone drops mid-transfer, reconnects at once and re-offers the same file
@@ -1064,4 +1064,294 @@ async fn fastlane_skips_while_internet_is_busy() {
     assert_eq!(rej.body["reason"], "internet-busy");
     assert!(wifi.events().is_empty(), "never touched Wi-Fi: {:?}", wifi.events());
     download.abort();
+}
+
+// ---- resume ----
+
+const KEY_A: &str = "0123456789abcdef0123456789abcdef";
+const KEY_B: &str = "fedcba9876543210fedcba9876543210";
+const KEY_C: &str = "00112233445566778899aabbccddeeff";
+const BATCH_KEY: &str = "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0";
+
+/// Wait until the Mac has noticed the phone's link is gone.
+async fn wait_disconnected(mac: &Mac) {
+    wait_until("phone disconnected", || !mac.core.devices().iter().any(|d| d.connected)).await;
+}
+
+/// Reconnect an already-paired phone and finish the hello exchange.
+async fn reconnect(mac: &Mac, key: KeyBytes) -> Phone {
+    let mut p = Phone { ws: connect(mac.port, &format!("device={PHONE_ID}")).await, key };
+    p.expect("core", "hello").await;
+    p.send("core", "hello", json!({ "deviceId": PHONE_ID, "name": "Pixel 8", "platform": "android", "protocol": 1, "plugins": all_plugins() })).await;
+    wait_until("phone reconnected", || mac.core.devices().iter().any(|d| d.connected && !d.active_plugins.is_empty())).await;
+    p
+}
+
+/// Stream `data[from..]` as `stream` (seq from 0), then `done` with the
+/// whole file's hash.
+async fn send_from(p: &mut Phone, stream: Uuid, data: &[u8], from: usize) {
+    for (seq, chunk) in data[from..].chunks(64 * 1024).enumerate() {
+        p.send_plain(Plain::Chunk { stream, seq: seq as u32, data: Bytes::copy_from_slice(chunk) }).await;
+    }
+    p.send("files", "done", json!({ "streamId": stream, "sha256": sha256_hex(data) })).await;
+}
+
+async fn wait_for_file(path: &std::path::Path) {
+    for _ in 0..300 {
+        if path.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{} never appeared", path.display());
+}
+
+fn notes(mac: &Mac) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(mac._home.path().join("resume"))
+        .map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+#[tokio::test]
+async fn phone_file_resumes_after_a_drop() {
+    let mac = start_mac().await;
+    let p = pair_and_connect(&mac, all_plugins()).await;
+    let key = p.key;
+    let mut p = p;
+    let data: Vec<u8> = (0..400_000u32).map(|i| (i * 13 % 251) as u8).collect();
+
+    let s1 = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s1, "name": "movie.mp4", "size": data.len(), "mime": "", "resumeKey": KEY_A })).await;
+    let acc = p.expect("files", "accept").await;
+    assert!(acc.body.get("offset").is_none(), "a fresh file starts at 0: {}", acc.body);
+    for seq in 0..2u32 {
+        let from = seq as usize * 65536;
+        p.send_plain(Plain::Chunk { stream: s1, seq, data: Bytes::copy_from_slice(&data[from..from + 65536]) }).await;
+    }
+    // Let the Mac write both chunks before the link dies.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(p);
+    wait_disconnected(&mac).await;
+    assert!(mac.downloads.path().join("movie.mp4.part").exists(), "the partial is kept after a drop");
+    assert_eq!(notes(&mac).len(), 1, "one note for it");
+
+    let mut p = reconnect(&mac, key).await;
+    let s2 = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s2, "name": "movie.mp4", "size": data.len(), "mime": "", "resumeKey": KEY_A })).await;
+    let acc = p.expect("files", "accept").await;
+    assert_eq!(acc.body["offset"], 131072, "continues after the two chunks it has");
+    send_from(&mut p, s2, &data, 131072).await;
+
+    let dest = mac.downloads.path().join("movie.mp4");
+    wait_for_file(&dest).await;
+    assert_eq!(std::fs::read(&dest).unwrap(), data);
+    assert_eq!(dir_names(mac.downloads.path()), vec!["movie.mp4"], "no .part left");
+    assert!(notes(&mac).is_empty(), "note gone once the file is complete");
+}
+
+#[tokio::test]
+async fn a_cancelled_partial_is_not_kept() {
+    let mac = start_mac().await;
+    let mut p = pair_and_connect(&mac, all_plugins()).await;
+    let data = vec![9u8; 200_000];
+    let s1 = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s1, "name": "a.bin", "size": data.len(), "mime": "", "resumeKey": KEY_A })).await;
+    p.expect("files", "accept").await;
+    p.send_plain(Plain::Chunk { stream: s1, seq: 0, data: Bytes::copy_from_slice(&data[..65536]) }).await;
+    p.send("files", "cancel", json!({ "streamId": s1, "reason": "cancelled" })).await;
+    wait_until("partial removed", || std::fs::read_dir(mac.downloads.path()).unwrap().count() == 0).await;
+    assert!(notes(&mac).is_empty());
+
+    let s2 = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s2, "name": "a.bin", "size": data.len(), "mime": "", "resumeKey": KEY_A })).await;
+    let acc = p.expect("files", "accept").await;
+    assert!(acc.body.get("offset").is_none(), "nothing to continue: {}", acc.body);
+}
+
+#[tokio::test]
+async fn an_offset_needs_a_resume_key_and_a_matching_size() {
+    let mac = start_mac().await;
+    let p = pair_and_connect(&mac, all_plugins()).await;
+    let key = p.key;
+    let mut p = p;
+    let s1 = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s1, "name": "a.bin", "size": 200_000, "mime": "", "resumeKey": KEY_A })).await;
+    p.expect("files", "accept").await;
+    p.send_plain(Plain::Chunk { stream: s1, seq: 0, data: Bytes::from(vec![1u8; 65536]) }).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(p);
+    wait_disconnected(&mac).await;
+    let mut p = reconnect(&mac, key).await;
+    // Same key, different size: the file changed, start over.
+    let s2 = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s2, "name": "a.bin", "size": 300_000, "mime": "", "resumeKey": KEY_A })).await;
+    let acc = p.expect("files", "accept").await;
+    assert!(acc.body.get("offset").is_none(), "{}", acc.body);
+    let names = dir_names(mac.downloads.path());
+    assert_eq!(names, vec!["a.bin.part"], "the stale partial was replaced, not left next to the new one: {names:?}");
+}
+
+#[tokio::test]
+async fn a_folder_sent_again_skips_what_arrived_and_resumes_the_rest() {
+    let mac = start_mac().await;
+    let p = pair_and_connect(&mac, all_plugins()).await;
+    let key = p.key;
+    let mut p = p;
+    let a = b"first file".to_vec();
+    let b: Vec<u8> = (0..300_000u32).map(|i| (i % 241) as u8).collect();
+    let c = b"third".to_vec();
+    let total = a.len() + b.len() + c.len();
+    let batch = |id: Uuid| json!({ "id": id, "name": "Photos", "files": 3, "bytes": total, "key": BATCH_KEY });
+
+    // First try: a arrives, b drops halfway.
+    let id1 = Uuid::new_v4();
+    let s = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s, "name": "a.jpg", "size": a.len(), "mime": "", "path": "Photos/a.jpg", "batch": batch(id1), "resumeKey": KEY_A })).await;
+    p.expect("files", "accept").await;
+    send_from(&mut p, s, &a, 0).await;
+    wait_for_file(&mac.downloads.path().join("Photos/a.jpg")).await;
+    let s = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s, "name": "b.jpg", "size": b.len(), "mime": "", "path": "Photos/b.jpg", "batch": batch(id1), "resumeKey": KEY_B })).await;
+    p.expect("files", "accept").await;
+    p.send_plain(Plain::Chunk { stream: s, seq: 0, data: Bytes::copy_from_slice(&b[..65536]) }).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(p);
+    wait_disconnected(&mac).await;
+
+    // Sent again later: new batch id, same key.
+    let mut p = reconnect(&mac, key).await;
+    let id2 = Uuid::new_v4();
+    let s = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s, "name": "a.jpg", "size": a.len(), "mime": "", "path": "Photos/a.jpg", "batch": batch(id2), "resumeKey": KEY_A })).await;
+    let acc = p.expect("files", "accept").await;
+    assert_eq!(acc.body["offset"], a.len(), "a is already here");
+    p.send("files", "done", json!({ "streamId": s, "sha256": sha256_hex(&a) })).await;
+
+    let s = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s, "name": "b.jpg", "size": b.len(), "mime": "", "path": "Photos/b.jpg", "batch": batch(id2), "resumeKey": KEY_B })).await;
+    let acc = p.expect("files", "accept").await;
+    assert_eq!(acc.body["offset"], 65536, "b continues");
+    send_from(&mut p, s, &b, 65536).await;
+
+    let s = Uuid::new_v4();
+    p.send("files", "offer", json!({ "streamId": s, "name": "c.txt", "size": c.len(), "mime": "", "path": "Photos/c.txt", "batch": batch(id2), "resumeKey": KEY_C })).await;
+    let acc = p.expect("files", "accept").await;
+    assert!(acc.body.get("offset").is_none());
+    send_from(&mut p, s, &c, 0).await;
+
+    let rec = transfer_record(&mac, id2, |r| r["ok"] == true).await;
+    assert_eq!((rec["filesDone"].as_u64(), rec["bytes"].as_u64()), (Some(3), Some(total as u64)));
+    let root = mac.downloads.path().join("Photos");
+    assert_eq!(dir_names(mac.downloads.path()), vec!["Photos/", "Photos/a.jpg", "Photos/b.jpg", "Photos/c.txt"], "same folder, no \"Photos (1)\"");
+    assert_eq!(std::fs::read(root.join("a.jpg")).unwrap(), a);
+    assert_eq!(std::fs::read(root.join("b.jpg")).unwrap(), b);
+    assert_eq!(std::fs::read(root.join("c.txt")).unwrap(), c);
+    assert!(notes(&mac).is_empty(), "everything arrived: no notes left: {:?}", notes(&mac));
+}
+
+#[tokio::test]
+async fn mac_continues_from_the_phones_offset() {
+    let mac = start_mac().await;
+    let mut p = pair_and_connect(&mac, all_plugins()).await;
+    let src = tempfile::tempdir().unwrap();
+    let path = src.path().join("video.mov");
+    let data: Vec<u8> = (0..500_000u32).map(|i| (i * 31 % 253) as u8).collect();
+    std::fs::write(&path, &data).unwrap();
+    mac.core.plugin_command("files", "send", json!({ "path": path })).await.unwrap();
+
+    let offer = p.expect("files", "offer").await;
+    let key = offer.body["resumeKey"].as_str().expect("offers carry a resumeKey").to_owned();
+    assert_eq!(key.len(), 32);
+    let stream: Uuid = offer.body["streamId"].as_str().unwrap().parse().unwrap();
+    let have = 200_000usize; // not a chunk boundary on purpose
+    p.send("files", "accept", json!({ "streamId": stream, "offset": have })).await;
+    let mut got = data[..have].to_vec();
+    let mut next = 0;
+    loop {
+        match p.recv().await {
+            Plain::Chunk { stream: s, seq, data: d } if s == stream => {
+                assert_eq!(seq, next, "seq starts at 0 after an offset");
+                next += 1;
+                got.extend_from_slice(&d);
+            }
+            Plain::Envelope(e) if e.ns == "files" && e.ty == "done" => {
+                assert_eq!(e.body["sha256"], sha256_hex(&data), "done carries the whole file's hash");
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(got, data);
+}
+
+#[tokio::test]
+async fn mac_retries_after_a_drop_and_resumes() {
+    let mac = start_mac().await;
+    let p = pair_and_connect(&mac, all_plugins()).await;
+    let pkey = p.key;
+    let mut p = p;
+    let src = tempfile::tempdir().unwrap();
+    let path = src.path().join("big.bin");
+    let data: Vec<u8> = (0..24_000_000u32).map(|i| (i % 249) as u8).collect();
+    std::fs::write(&path, &data).unwrap();
+    let r = mac.core.plugin_command("files", "send", json!({ "path": path })).await.unwrap();
+    let job: Uuid = r["queued"][0]["streamId"].as_str().unwrap().parse().unwrap();
+
+    let offer = p.expect("files", "offer").await;
+    let rkey = offer.body["resumeKey"].as_str().unwrap().to_owned();
+    let s1: Uuid = offer.body["streamId"].as_str().unwrap().parse().unwrap();
+    p.send("files", "accept", json!({ "streamId": s1 })).await;
+    let mut got = Vec::new();
+    while got.len() < 10 * 65536 {
+        if let Plain::Chunk { stream, data: d, .. } = p.recv().await {
+            assert_eq!(stream, s1);
+            got.extend_from_slice(&d);
+        }
+    }
+    drop(p); // link dies mid-file
+    wait_disconnected(&mac).await;
+
+    let mut p = reconnect(&mac, pkey).await;
+    let offer = p.expect("files", "offer").await;
+    assert_eq!(offer.body["resumeKey"], rkey.as_str(), "same file, same key");
+    let s2: Uuid = offer.body["streamId"].as_str().unwrap().parse().unwrap();
+    assert_ne!(s2, s1, "a retry is a new stream");
+    p.send("files", "accept", json!({ "streamId": s2, "offset": got.len() })).await;
+    loop {
+        match p.recv().await {
+            Plain::Chunk { stream, data: d, .. } if stream == s2 => got.extend_from_slice(&d),
+            Plain::Envelope(e) if e.ns == "files" && e.ty == "done" => {
+                assert_eq!(e.body["sha256"], sha256_hex(&data));
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(got.len(), data.len());
+    assert!(got == data);
+    let rec = transfer_record(&mac, job, |r| r["ok"] == true).await;
+    assert_eq!(rec["direction"], "out");
+}
+
+#[tokio::test]
+async fn a_folder_from_the_mac_carries_a_stable_batch_key() {
+    let mac = start_mac().await;
+    let mut p = pair_and_connect(&mac, all_plugins()).await;
+    let src = tempfile::tempdir().unwrap();
+    let root = src.path().join("Trip");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), b"a").unwrap();
+    std::fs::write(root.join("b.txt"), b"b").unwrap();
+    let mut keys = Vec::new();
+    for _ in 0..2 {
+        mac.core.plugin_command("files", "send", json!({ "paths": [&root] })).await.unwrap();
+        let (o1, _) = receive_offered_file(&mut p).await;
+        let (o2, _) = receive_offered_file(&mut p).await;
+        assert_eq!(o1["batch"]["key"], o2["batch"]["key"]);
+        assert_ne!(o1["resumeKey"], o2["resumeKey"]);
+        keys.push(o1["batch"]["key"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(keys[0], keys[1], "sending the same folder again gives the same key");
 }
